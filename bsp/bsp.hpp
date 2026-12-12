@@ -126,6 +126,7 @@ inline int supply_mv(const SupplyAdc &s, int avg_pin_mv) {
 
 // Each box's facts, one per bsp/<box>.cpp.
 const Board &vrx_pro();
+const Board &sphere_link();
 const Board &pc();
 const Board &ascent();
 const Board &p1_goggle();

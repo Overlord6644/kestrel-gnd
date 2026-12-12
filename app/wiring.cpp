@@ -6,12 +6,26 @@
 #include "motion/imu_reader.hpp"
 #include "radio/ar8030_link.hpp"
 #include "radio/model.hpp"
+#include "kestrel_gnd_features.h"
+#if KESTREL_BOARD_SPHERELINK
+#include <cstdlib>
+#include "radio/rtp_link.hpp"
+#endif
 
 void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
                const VideoCodec& codec, std::shared_ptr<Vdec> vdec,
                std::shared_ptr<OSD> osd, std::atomic<bool>* stop, int slot, int port,
                radio::StripVideo::MakeDecoder strip_decoder,
                std::function<std::unique_ptr<hal::StripJoiner>()> strip_joiner) {
+#if KESTREL_BOARD_SPHERELINK
+    // Its radio is the system's (APFPV or WFB-ng): the video comes as RTP.
+    const char* p = getenv("KESTREL_RTP_PORT");
+    radio::RtpLink rtp(model, codec, vdec, stop, p ? atoi(p) : 5600);
+    DvrSink rtp_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
+    rtp.add_video_sink(&rtp_sink);
+    rtp.run();
+    return;
+#else
     // The radio: the AR8030, reporting to its model, writing its streams.
     auto link = std::make_shared<Ar8030Link>(model, cfg, settings, codec, vdec, stop, "127.0.0.1", 50000,
                                              slot, port);
@@ -26,4 +40,5 @@ void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
     // Stopped: its threads joined (the destructor), then its readers here let go.
     link.reset();
     imu.reset();
+#endif
 }

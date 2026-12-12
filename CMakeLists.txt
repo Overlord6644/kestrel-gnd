@@ -171,7 +171,7 @@ kestrel_module(render FOLDERS render DEPS base
 kestrel_module(radio FOLDERS radio DEPS hal region system
     SOURCES radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio/ar8030_link_bind.cpp radio/ar8030_link_air.cpp
             radio/ar8030_link_rf.cpp radio/ar8030_link_stats.cpp radio/ar8030_link_video.cpp radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp
-            radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
+            radio/rtp_depay.cpp radio/rtp_link.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
@@ -308,6 +308,7 @@ if(KESTREL_TESTS)
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
     # Both boxes' facts, whichever this build is for.
+    kestrel_test(rtp_depay_test base SOURCES radio/rtp_depay.cpp)
     kestrel_test(bsp_test base SOURCES bsp/board.cpp bsp/vrx_pro.cpp bsp/pc.cpp)
     # Every box's supply and beeper, and the reader and beeper they share.
     kestrel_test(board_feedback_test base SOURCES bsp/vrx_pro.cpp bsp/pc.cpp bsp/ascent.cpp bsp/p1_goggle.cpp

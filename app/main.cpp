@@ -24,6 +24,7 @@
 #include "hud/osd.hpp"
 #include "hud/settings.hpp"
 #include "kestrel_gnd_config.h"
+#include "kestrel_gnd_features.h"
 #include "platform/platform.hpp"
 #include "radio/ar8030_sky.hpp"
 #include "radio/bb_watchdog.hpp"
@@ -278,7 +279,9 @@ int main(int argc, char **argv)
 	// far has cost more than it saved. Turn it back on if the symptom returns.
 	if (!bb_watchdog_deadline_set())
 		bb_watchdog_set_deadline(g_settings.get(radio::setting::bb_watchdog));
+#if !KESTREL_BOARD_SPHERELINK   // no baseband to wait for
 	bb_watchdog_start(argv, g_settings);
+#endif
 	// Strips (kestrel-air's): each decoded by a background decoder of its own,
 	// joined into whole pictures for the renderer.
 	radio::StripVideo::MakeDecoder strip_decoder;
