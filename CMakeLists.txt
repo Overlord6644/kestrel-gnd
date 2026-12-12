@@ -87,6 +87,7 @@ if(AR8030_LIB)
 else()
     message(WARNING "libar8030_client.so not found - --link=ar8030 will not work")
     set(_ar8030_libs "")
+    set(_ar8030_none radio/bb_none.cpp)
 endif()
 
 # Rockchip RGA (librga.so.2 from the goggle's stock firmware, installed by
@@ -171,7 +172,7 @@ kestrel_module(render FOLDERS render DEPS base
 kestrel_module(radio FOLDERS radio DEPS hal region system
     SOURCES radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio/ar8030_link_bind.cpp radio/ar8030_link_air.cpp
             radio/ar8030_link_rf.cpp radio/ar8030_link_stats.cpp radio/ar8030_link_video.cpp radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp
-            radio/rtp_depay.cpp radio/rtp_link.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
+            radio/rtp_depay.cpp radio/rtp_link.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp ${_ar8030_none}
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
