@@ -3,15 +3,17 @@
 #include "ui/clock.hpp"
 #include <algorithm>
 #include <cerrno>
-#include <csignal>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
 #include <stdexcept>
+#ifndef _WIN32   // HudClient: the HUD in a process of its own
+#include <csignal>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace kestrel_ui {
 namespace {
@@ -80,6 +82,7 @@ hud_ipc::Rect InlineHud::damage(size_t i) const { return i < impl_->damage.size(
 size_t InlineHud::cache_bytes() const { return impl_->view->cache_bytes(); }
 uint64_t InlineHud::rasters() const { return impl_->view->rasters(); }
 
+#ifndef _WIN32
 struct HudClient::Impl {
     int width, height, scale, socket = -1;
     bool arena = false;
@@ -267,4 +270,5 @@ int HudClient::scale() const { return impl_->scale; }
 bool HudClient::arena() const { return impl_->arena; }
 uint64_t HudClient::frames() const { return impl_->frames; }
 uint64_t HudClient::render_us() const { return impl_->stats.render_us; }
+#endif
 } // namespace kestrel_ui

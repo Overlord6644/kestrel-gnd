@@ -8,6 +8,10 @@
 #include <ctime>
 #include <cstring>
 #include <unistd.h>
+#ifdef _WIN32
+#include <stdlib.h>
+static int setenv(const char* name, const char* value, int) { return _putenv_s(name, value); }
+#endif
 
 namespace zones {
 

@@ -195,6 +195,8 @@ struct BackendState : ReceiverState {
     float hud_dx=0,hud_dy=0,hud_bank=0;
     // The FPS counter's text, from the main loop once a second (empty: hidden).
     std::string frame_rate;
+    // The link as judged outside (0 good, 1 amber, 2 red), -1: judged here.
+    int link_level=-1;
     // This receiver's WiFi AP up (none on the Ascent image yet).
     bool wifi_ap=false;
     ChannelState channels;

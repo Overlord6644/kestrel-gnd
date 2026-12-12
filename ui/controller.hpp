@@ -22,7 +22,8 @@ public:
     // first word after a start, or after the FC went quiet, is none.
     bool take_arming() { const bool a = armed_edge_; armed_edge_ = false; return a; }
     HudData hud_data(uint64_t now,bool recording_snapshot=false) const;
-    int link_warning() const { return warning_.level(); }
+    // Where something else judges the link (the craft's telemetry), its word.
+    int link_warning() const { return model_.backend.link_level >= 0 ? model_.backend.link_level : warning_.level(); }
     std::string recording_text(uint64_t now) const;
     // REC's running time ("0:12"), "" while not recording or with ALERTS >
     // Recording's SCREEN off.
