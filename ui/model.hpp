@@ -54,6 +54,7 @@ struct UiPreferences {
     bool supply_warning = true;
     bool rec_indicator = true;   // REC on the HUD while recording
     bool rec_on_arm = false;     // DVR > Record on Arm (ui/record_on_arm.hpp)
+    bool instruments = true;     // HUD > Instruments, where a receiver hears the craft's telemetry
     // The clock's one row (OFF, IDLE 12H, IDLE 24H, ON 12H, ON 24H) as its two
     // questions: when (0 never, 1 idle only, 2 always) and how (24 hours or 12).
     int clock_when() const { return clock <= 0 ? 0 : clock <= 2 ? 1 : 2; }
@@ -65,7 +66,7 @@ struct UiPreferences {
                fps_counter == o.fps_counter && battery == o.battery && battery_cells == o.battery_cells &&
                voltage_offset_mv == o.voltage_offset_mv && hud_warnings == o.hud_warnings &&
                beeps == o.beeps && supply_warning == o.supply_warning && rec_indicator == o.rec_indicator &&
-               rec_on_arm == o.rec_on_arm;
+               rec_on_arm == o.rec_on_arm && instruments == o.instruments;
     }
 };
 struct MenuRow {
@@ -141,7 +142,7 @@ public:
     bool fps_counter = false;
     int battery = 0, battery_cells = 0, voltage_offset_mv = 0;
     int beeps = kBeepDefault;
-    bool supply_warning = true, rec_indicator = true, rec_on_arm = false;
+    bool supply_warning = true, rec_indicator = true, rec_on_arm = false, instruments = true;
     bool playback_hud_enabled = true;
     bool playback_controls_visible = true;
     bool show_details = true, key_repeat = true, show_hud = true, hud_warnings = false, per_cell = true;
@@ -174,7 +175,7 @@ public:
     int arena_style() const { return show_hud && hud_style != "vector" && hud_overlay >= 2 ? hud_overlay - 1 : 0; }
     canopy::LinkVisual visual;
     int calibrated_voltage_mv() const { return supply_calibrated_mv(backend.vrx.voltage_mv, voltage_offset_mv); }
-    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud ? hud_overlay : 0, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings, beeps, supply_warning, rec_indicator, rec_on_arm}; }
+    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud ? hud_overlay : 0, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings, beeps, supply_warning, rec_indicator, rec_on_arm, instruments}; }
     std::string clock_text(std::time_t wall_time, uint64_t now) const;
     void set_preferences(const UiPreferences& p);
     std::vector<int> side_tabs() const;

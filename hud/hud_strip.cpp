@@ -5,6 +5,7 @@
 #include "platform/temperature.hpp"
 #include "hud/osd_detail.hpp"
 #include "ui/canopy.hpp"
+#include "telemetry/craft_feed.hpp"
 
 void OSD::draw_shade(Frame& f) {
     auto& mvp_hud_c = f.mvp_hud_c;
@@ -174,7 +175,11 @@ void OSD::draw_link_edge(Frame& f) {
         uint64_t t = get_time_us();
         const float dt = link_edge_ts_ ? (float)(t - link_edge_ts_) / 1e6f : 0.0f;
         link_edge_ts_ = t;
-        int lvl = prefs_.link_edge_warning ? canopy.link_warn : 0;
+        int worst = canopy.link_warn;
+        // Where something else judges the link, it says so in the telemetry.
+        const craft_view craft = telemetry::CraftFeed::instance().get();
+        if (view_fresh(craft.link_at, (int64_t)t)) worst = craft.level <= 2 ? craft.level : 0;
+        int lvl = prefs_.link_edge_warning ? worst : 0;
         if (lvl > 0) link_edge_shown_ = lvl;
         link_edge_a_ = canopy::edge_fade(link_edge_a_, lvl > 0 ? 1.0f : 0.0f, dt);
 

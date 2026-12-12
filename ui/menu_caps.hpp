@@ -22,6 +22,7 @@ struct HudCaps {
     bool receiver_battery = false;   // ALERTS > GROUND UNIT > Battery, its pack and Voltage Offset: its own supply warning
     int supply_mv = 0;               // its supply reading now (0: none), for Voltage Offset's choices
     bool link_edge_warning = false;  // ALERTS > Link (the setting is read either way)
+    bool instruments = false;        // HUD > Instruments: it hears the craft's telemetry
     bool fps_counter = false;
     bool card_logs = false;          // Debug also keeps the logs on the card (base/sd_log.hpp)
 };

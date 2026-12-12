@@ -10,6 +10,7 @@
 #if KESTREL_BOARD_SPHERELINK
 #include <cstdlib>
 #include "radio/rtp_link.hpp"
+#include "telemetry/craft_feed.hpp"
 #endif
 
 void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
@@ -20,10 +21,13 @@ void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
 #if KESTREL_BOARD_SPHERELINK
     // Its radio is the system's (APFPV or WFB-ng): the video comes as RTP.
     const char* p = getenv("KESTREL_RTP_PORT");
+    const char* t = getenv("KESTREL_TELEMETRY_PORT");
+    telemetry::CraftFeed::instance().start(t ? atoi(t) : 14570, [osd] { if (osd) osd->signal_render(); });
     radio::RtpLink rtp(model, codec, vdec, stop, p ? atoi(p) : 5600);
     DvrSink rtp_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
     rtp.add_video_sink(&rtp_sink);
     rtp.run();
+    telemetry::CraftFeed::instance().stop();
     return;
 #else
     // The radio: the AR8030, reporting to its model, writing its streams.

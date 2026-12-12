@@ -23,6 +23,7 @@ void OSD::render_frame() {
     measure_link(f);
     draw_arena_left(f);
     draw_arena_right(f);
+    draw_instruments(f);
     draw_canopy(f);
     draw_betaflight(f);
     draw_tricks(f);

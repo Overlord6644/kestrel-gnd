@@ -1,4 +1,5 @@
 #include "msp/msp_osd.hpp"
+#include "telemetry/craft_feed.hpp"
 #include "motion/imu_stream.hpp"
 #include "motion/tricks.hpp"
 #include "base/time_util.h"
@@ -858,6 +859,7 @@ BfTelem MspOsd::get_telem() {
     if (msp_analog_us_  > t.stamp_us) t.stamp_us = msp_analog_us_;
     if (msp_status_us_  > t.stamp_us) t.stamp_us = msp_status_us_;
     if (raw_values_us_  > t.stamp_us) t.stamp_us = raw_values_us_;
+    telemetry::into_flight(telemetry::CraftFeed::instance().get(), now, t);
     return t;
 }
 

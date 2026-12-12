@@ -176,7 +176,10 @@ kestrel_module(radio FOLDERS radio DEPS hal region system
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
-kestrel_module(msp FOLDERS msp DEPS motion
+# The craft's MAVLink telemetry, beside the video (telemetry/craft_feed.hpp).
+kestrel_module(telemetry FOLDERS telemetry DEPS system
+    SOURCES telemetry/craft_feed.cpp telemetry/craft_view.c telemetry/mavlink.c)
+kestrel_module(msp FOLDERS msp DEPS motion telemetry
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
 kestrel_module(display FOLDERS display DEPS hal
@@ -209,7 +212,7 @@ kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platf
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
-            hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
+            hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp hud/instruments.cpp hud/hud_instruments.cpp
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
@@ -328,6 +331,7 @@ if(KESTREL_TESTS)
     kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only
     kestrel_test(gallery_stats_test ui)
     kestrel_test(link_view_test hud)
+    kestrel_test(craft_feed_test telemetry)
     kestrel_test(power_test)   # system/air/power.hpp: header only
     kestrel_test(uplink_power_test)   # system/gnd/uplink_power.hpp: header only
     kestrel_test(ar8030_policy_test base)   # the saved RF policy both launchers load

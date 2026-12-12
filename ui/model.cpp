@@ -341,7 +341,7 @@ void Model::set_preferences(const UiPreferences& p) {
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;
     battery=p.battery; battery_cells=p.battery_cells; voltage_offset_mv=p.voltage_offset_mv;
-    beeps=p.beeps & kBeepAll; supply_warning=p.supply_warning; rec_indicator=p.rec_indicator; rec_on_arm=p.rec_on_arm;
+    beeps=p.beeps & kBeepAll; supply_warning=p.supply_warning; rec_indicator=p.rec_indicator; rec_on_arm=p.rec_on_arm; instruments=p.instruments;
 }
 std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};

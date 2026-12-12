@@ -928,6 +928,7 @@ class OSD : public display::VideoListener {
         void draw_arena_right(Frame& f);
         void draw_canopy(Frame& f);              // hud_canopy.cpp
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
+        void draw_instruments(Frame& f);         // hud_instruments.cpp: from the craft's telemetry
         void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_menu(Frame& f);                // hud_menu.cpp
         // Video link warning level for this frame: 0 fine, 1 amber, 2 red.
