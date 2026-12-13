@@ -145,6 +145,20 @@ int main() {
                   !spots[0].figures[2].shown && spots[0].rows[1].icon == canopy::RowIcon::Goggles,
                   "The default layout: the canopy as it always was");
         }
+        {   // The Satellites figure: "NO FIX", and coloured by what the satellites are good for.
+            canopy::Readings r; r.fc_fresh = true;
+            auto sat = [&](bool have, int fix, int n) {
+                r.have_gps = have; r.gps_fix = fix; r.sats = n; return canopy::figure(canopy::Field::Satellites, r);
+            };
+            auto f = sat(false, 0, 0);
+            check(!f.known && f.alert == 0, "No GPS: no satellites, no colour");
+            f = sat(true, 0, 3);
+            check(f.known && f.value == "NO FIX" && f.unit.empty() && f.alert == 2, "No fix: said, in red");
+            f = sat(true, 2, 7);
+            check(f.value == "7" && f.unit == "SAT" && f.alert == 2, "Under 8 satellites, not enough to take off: red");
+            check(sat(true, 2, 8).alert == 1 && sat(true, 2, 13).alert == 1, "8 to 13: enough to fly, not for the AR gates: amber");
+            check(sat(true, 2, 14).alert == 0, "14 and more, good for the AR gates: plain");
+        }
         {   // The configurator's requests (ui/remote_config.hpp).
             using namespace kestrel_ui::remote_config;
             std::vector<std::pair<std::string, std::string>> c; std::string why;

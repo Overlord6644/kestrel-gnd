@@ -128,7 +128,13 @@ Figure figure(Field f, const Readings& r) {
         out.stale = !r.fc_fresh;
         break;
     case Field::BatteryPercent: set(r.have_batt_pct, std::to_string(r.batt_pct), "%"); out.stale = !r.fc_fresh; break;
-    case Field::Satellites: set(r.have_gps, std::to_string(r.sats), "SAT"); out.stale = !r.fc_fresh; break;
+    case Field::Satellites:
+        // "NO FIX" without one; coloured by what the satellites are good for (gps_sats_alert).
+        if (r.have_gps && r.gps_fix <= 0) set(true, "NO FIX", "");
+        else set(r.have_gps, std::to_string(r.sats), "SAT");
+        if (r.have_gps) out.alert = gps_sats_alert(r.gps_fix, r.sats);
+        out.stale = !r.fc_fresh;
+        break;
     case Field::FlightTimer: {
         char t[24]; std::snprintf(t, sizeof(t), "%d'%02d\"", r.timer_s / 60, r.timer_s % 60);
         set(r.have_timer, t, ""); out.stale = !r.fc_fresh;

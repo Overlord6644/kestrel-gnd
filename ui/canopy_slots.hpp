@@ -150,7 +150,7 @@ struct Readings {
     bool have_rssi = false; int rssi_pct = 0;
     bool have_dbm = false; int rssi_dbm = 0;
     bool have_batt_pct = false; int batt_pct = 0;
-    bool have_gps = false; int sats = 0;
+    bool have_gps = false; int sats = 0, gps_fix = 0;
     bool have_timer = false; int timer_s = 0;
     bool have_mode = false; std::string mode;
     // The flight pack's warning (ui/hud_battery.hpp: pack_alert, pack_blink_dim).
@@ -170,6 +170,18 @@ struct Readings {
     std::string vtx_head, vtx_temp; int vtx_temp_alert = 0;
     std::string rate_line;
 };
+
+// The GPS's satellites, by what they are good for (the Satellites figure's colour):
+//   2 red    no fix, or under kGpsSatsTakeoff: not enough to take off, as Betaflight's GPS
+//            rescue asks 8 by default (gps_rescue_min_sats)
+//   1 amber  under kGpsSatsGates: enough to fly, not for the AR gates (the 12-10 flight
+//            dropped its gates at 10, HDOP 2.8; the steadiest, 12-07's M10, flew on 12 to 18)
+//   0        good for the AR gates
+constexpr int kGpsSatsTakeoff = 8;
+constexpr int kGpsSatsGates = 14;
+inline int gps_sats_alert(int fix, int sats) {
+    return fix <= 0 || sats < kGpsSatsTakeoff ? 2 : sats < kGpsSatsGates ? 1 : 0;
+}
 
 // A row's words, its pieces' text run together (icons left out): for logs and tests.
 std::string row_text(const Row& r);

@@ -280,7 +280,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     rd.have_rssi = in.bf.have_rssi; rd.rssi_pct = in.bf.rssi_pct;
     rd.have_dbm = in.bf.have_dbm; rd.rssi_dbm = in.bf.rssi_dbm;
     rd.have_batt_pct = in.bf.have_batt_pct; rd.batt_pct = in.bf.batt_pct;
-    rd.have_gps = in.bf.have_gps; rd.sats = in.bf.sats;
+    rd.have_gps = in.bf.have_gps; rd.sats = in.bf.sats; rd.gps_fix = in.bf.gps_fix;
     rd.have_timer = in.bf.have_timer; rd.timer_s = in.bf.timer_s;
     rd.have_mode = in.bf.have_mode;
     if (rd.have_mode) rd.mode.assign(in.bf.mode, strnlen(in.bf.mode, sizeof(in.bf.mode)));

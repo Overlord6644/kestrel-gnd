@@ -138,7 +138,7 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     r.have_rssi = flight_heard && f.have_rssi; r.rssi_pct = f.rssi_pct;
     r.have_dbm = flight_heard && f.have_dbm; r.rssi_dbm = f.rssi_dbm;
     r.have_batt_pct = flight_heard && f.have_batt_pct; r.batt_pct = f.batt_pct;
-    r.have_gps = flight_heard && f.have_gps; r.sats = f.sats;
+    r.have_gps = flight_heard && f.have_gps; r.sats = f.sats; r.gps_fix = f.gps_fix;
     r.have_timer = flight_heard && f.have_timer; r.timer_s = f.timer_s;
     r.have_mode = flight_heard && f.have_mode;
     if (r.have_mode) r.mode.assign(f.mode, std::find(f.mode, f.mode + sizeof(f.mode), '\0'));
