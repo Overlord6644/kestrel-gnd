@@ -1,7 +1,7 @@
 # AnalogAscention's engine
 
 The analog 5.8 GHz receiver's engine from [AnalogAscention](https://github.com/abdukir/AnalogAscention)
-(GPL-3.0-or-later, `LICENSE`), at commit 3f592df (2026-12-12, release v0.1.0-beta8, its `main`): `engine/aa_engine.{c,h}`,
+(GPL-3.0-or-later, `LICENSE`), at commit bcb07a7 (2026-12-18, release v0.1.0-beta9, its `main`): `engine/aa_engine.{c,h}`,
 `engine/ardsp.{c,h}` as committed (its `frame_v3.inc` is not taken: `ardsp.c` has it spliced in, and at this commit
 `ardsp.c` is the newer of the two - the colour gate's strong-signal thresholds are only in `ardsp.c`), the DMA stream's
 stage 1 (`engine/frame_dma.inc`, `dma_wide.inc`, `dma_audio.inc`, `dma_l45.inc`, which `ardsp.c` includes, and
@@ -10,19 +10,22 @@ stage 1 (`engine/frame_dma.inc`, `dma_wide.inc`, `dma_audio.inc`, `dma_l45.inc`,
 They are built as its Makefile builds them: `-O3 -ffast-math`, `aaf.c` without `-ffast-math` (its reference arithmetic
 models the CPU's half-precision floats exactly).
 
-Since v0.1.0-beta4 (the copy before, at 90c63e0), as its `CHANGELOG.md` has it:
-- the fast decoder: STREAM mode 59 (Sample path DMA with antenna diversity, radio image `analogascention-dmadiv.img`)
-  decoded on one thread as the frames are read - AnalogAscention measured the whole receiver at 57 to 66 % of the
-  box's 400 % CPU instead of 336 to 338 % for the classic decoder, a field ready 4.4 ms after its last row instead of
-  5.5. The classic decoder still decodes the other stream modes (the CPU path of `analogascention.img`, the narrow
-  filter); `AA_DECODER=classic` in the environment gives it for mode 59 too;
-- the DMA stream variants of the radio image (mode 43, 16 MHz of antenna A: `-dmawide`; mode 59 with diversity:
-  `-dmadiv`), the sample path chosen with `aa_config_t.sample_path` (1 = DMA; on a radio image without it the CPU path);
-- the colour gate's second pair of thresholds on a strong signal (by CapnBry), faster recovery after a channel change
-  or pit mode, the gain control fed the right antenna's amplitude;
-- the FM sound subcarrier (`aa_set_audio`, off by default; kestrel-gnd does not call it), the radio's temperature
-  (`aa_radio_temp_c`), the thermal cap (`aa_set_cpu_capped`), more `aa_status_t` fields at its end.
-The API only grew: nothing kestrel-gnd called changed.
+Since v0.1.0-beta8 (the copy before, at 3f592df), as its `CHANGELOG.md` has it - in the fast decoder (`aaf.c`,
+`aa_fast.c`), the reception log and a few lines of `aa_engine.c` and `ardsp.{c,h}`; `aa_engine.h` is unchanged:
+- no stutter on a weak signal: a field is no longer up to 105 ms late when the vertical sync is found again, and a long
+  fade (more than 12 rows) or the moment after a lost lock shows the live, noisy picture instead of the last one
+  standing still for up to the fade hold time (`AAF_FLUID` in the environment, default 7; 0 the old behaviour);
+- no torn bands after a sync drop-out: a lock is kept when a stretch of 25 or more lines of a field has no sync pulse
+  found (before, the lock was lost in every field after one loss, for up to 2 s at a time);
+- no bursts of white sparkles twice a second: the read phase's drift is followed between checks while the picture has
+  its vertical lock (by CapnBry);
+- the field parity from the first field after a lock (the fields were swapped for the first 60 ms after most locks),
+  and the right levels sooner after a channel change;
+- the fade hold: a fade is an 8 dB C/N drop, and short runs of held rows are filled from the lines next to them (by
+  CapnBry);
+- the reception log's three fast-decoder columns (`held_rows`, `sync_miss_run`, `sync_miss_line`; kestrel-gnd does not
+  start the log).
+The API is the same as at 3f592df, and at the copies before it only grew: nothing kestrel-gnd calls changed.
 
 Not taken: its copy of ar_libre's client library (`engine/arlink.c`). The engine runs on the client kestrel-gnd
 already links (ar_libre's `libar8030_client`), which has the three calls AnalogAscention added to its copy
