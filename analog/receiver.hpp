@@ -52,6 +52,8 @@ public:
     void search_cancel() override;
     void set_option(int id, int value) override;
     void picture_reset() override;
+    void preset_save(int n) override;
+    bool preset_load(int n) override;
     void diag_capture() override;
 
     // For the radio thread: analog is asked for; the session, until HD is

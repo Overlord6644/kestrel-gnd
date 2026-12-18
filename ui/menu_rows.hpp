@@ -84,13 +84,16 @@ std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p = {});
 
 // The analog receiver's tabs while it is on (AnalogCaps::on), on the air
 // unit's blade: VIDEO (tab 0) its picture - Video Standard, Brightness,
-// Contrast, Saturation, [Hue], Gamma, Black Level, Highlights, Sharpness,
-// Noise Reduction, Colour, Flip, Aspect Ratio, Reset Picture; RADIO (1) its
-// radio - Receiver, Channel, Frequency, Fine Tune, [Antenna], Gain; INFO (6)
-// its signal - Signal, Antenna Use, Drops, Colour Burst. All external: the
-// receiver makes them (the VRX Pro's hud/analog_rows). Ids: analog_rx,
-// analog_channel, analog_freq, analog_ant, analog_std, analog_sharp,
-// analog_nr, analog_colour, analog_reset, the readings analog_signal,
+// Contrast, Saturation, [Hue], Gamma, Black Level, White Level, Highlights,
+// Colour Temperature, Tint, Sharpness, Noise Reduction, Colour, Flip, Aspect
+// Ratio, Preset, Save Preset, Load Preset, Reset Picture; RADIO (1) its
+// radio - Receiver, Channel, Frequency, Fine Tune, [Antenna], [Diversity],
+// Gain, Narrow Filter, Weak Signal Assist, Fade Hold; INFO (6) its signal -
+// Signal, Antenna Use, Drops, Colour Burst. All external: the receiver makes
+// them (the VRX Pro's hud/analog_rows). Ids: analog_rx, analog_channel,
+// analog_freq, analog_ant, analog_std, analog_sharp, analog_nr,
+// analog_colour, analog_preset_save, analog_preset_load, analog_reset, the
+// readings analog_signal,
 // analog_ant_use, analog_drops, analog_burst, and each further setting by
 // its key in system/gnd/analog_options.hpp ("analog_brightness"...).
 std::vector<MenuRow> analog_rows(int tab, const AnalogCaps& caps);

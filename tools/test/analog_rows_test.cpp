@@ -71,9 +71,10 @@ int main() {
         kestrel_ui::AnalogCaps caps;
         caps.on = true;
         caps.hold_antenna = true;
+        caps.diversity = true;
         for (int tab : {0, 1, 6})
             for (const auto& row : kestrel_ui::analog_rows(tab, caps))
-                if (row.id != "analog_reset")   // (the OSD's)
+                if (row.id != "analog_reset" && row.id != "analog_preset_save" && row.id != "analog_preset_load")   // (the OSD's)
                     CHECK(b.controls.count(row.id) == 1);
         CHECK(b.controls["analog_channel"].action);
         CHECK(b.controls["analog_channel"].text == "F1  5740 MHz");
@@ -84,6 +85,17 @@ int main() {
         CHECK(b.controls["analog_contrast"].text == "120 %");
         CHECK(b.controls["analog_contrast"].choices.size() == 11);   // 50 .. 150 in 10s
         CHECK(labels(b.controls["analog_aspect"]) == "4:3,16:9,ZOOM");
+        // the reception's rows and the newer picture rows, at their defaults
+        CHECK(labels(b.controls["analog_diversity"]) == "FRAME,LAST LINE,PER LINE");
+        CHECK(b.controls["analog_diversity"].text == "PER LINE");
+        CHECK(labels(b.controls["analog_narrow"]) == "OFF,AUTO,ALWAYS" && b.controls["analog_narrow"].text == "AUTO");
+        CHECK(labels(b.controls["analog_weak_assist"]) == "OFF,AUTO" && b.controls["analog_weak_assist"].text == "AUTO");
+        CHECK(labels(b.controls["analog_fade_hold"]) == "OFF,250 ms,500 ms,750 ms,1000 ms");
+        CHECK(b.controls["analog_fade_hold"].text == "1000 ms");
+        CHECK(b.controls["analog_white_level"].text == "100 IRE");
+        CHECK(b.controls["analog_white_level"].choices.size() == 21);   // 50 .. 150 in 5s
+        CHECK(b.controls["analog_colour_temp"].text == "+0" && b.controls["analog_colour_temp"].choices.size() == 21);
+        CHECK(labels(b.controls["analog_preset"]) == "1,2,3");
         CHECK(b.controls["analog_sharp"].text == "SHARP");
         CHECK(b.controls["analog_signal"].text == "18 dB  GAIN 37");
         CHECK(b.controls["analog_ant_use"].text == "A 70 %  B 30 %");
@@ -115,15 +127,21 @@ int main() {
             for (const auto& r : rows) s += (s.empty() ? "" : ", ") + r.name;
             return s;
         };
-        CHECK(names(kestrel_ui::analog_rows(1, caps)) == "Receiver, Channel, Frequency, Fine Tune, Gain");
+        const std::string reception = ", Narrow Filter, Weak Signal Assist, Fade Hold";
+        CHECK(names(kestrel_ui::analog_rows(1, caps)) == "Receiver, Channel, Frequency, Fine Tune, Gain" + reception);
         caps.hold_antenna = true;
-        CHECK(names(kestrel_ui::analog_rows(1, caps)) == "Receiver, Channel, Frequency, Fine Tune, Antenna, Gain");
+        CHECK(names(kestrel_ui::analog_rows(1, caps)) == "Receiver, Channel, Frequency, Fine Tune, Antenna, Gain" + reception);
+        caps.diversity = true;
+        CHECK(names(kestrel_ui::analog_rows(1, caps)) ==
+              "Receiver, Channel, Frequency, Fine Tune, Antenna, Diversity, Gain" + reception);
         CHECK(names(kestrel_ui::analog_rows(6, caps)) == "Signal, Antenna Use, Drops, Colour Burst");
         const std::string video = names(kestrel_ui::analog_rows(0, caps));
         CHECK(video.find("Hue") != std::string::npos);
         caps.hue = false;
         CHECK(names(kestrel_ui::analog_rows(0, caps)).find("Hue") == std::string::npos);
         CHECK(video.rfind("Reset Picture") == video.size() - std::strlen("Reset Picture"));
+        CHECK(video.find("Black Level, White Level, Highlights, Colour Temperature, Tint, Sharpness") != std::string::npos);
+        CHECK(video.find("Aspect Ratio, Preset, Save Preset, Load Preset, Reset Picture") != std::string::npos);
     }
     if (fails) { std::printf("%d failed\n", fails); return 1; }
     std::printf("analog_rows_test: OK\n");

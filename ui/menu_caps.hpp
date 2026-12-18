@@ -78,6 +78,7 @@ struct DvrCaps {
 struct AnalogCaps {
     bool on = false;             // the box is the analog receiver now
     bool hold_antenna = false;   // its radio image can hold one antenna (Antenna)
+    bool diversity = false;      // its radio image can switch the antenna per line (Diversity)
     bool hue = true;             // Hue: not on a picture locked as PAL (its phase errors cancel)
 };
 // The menu one receiver shows: what its tabs offer, and how its rows take a

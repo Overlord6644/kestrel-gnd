@@ -419,6 +419,8 @@ class OSD : public display::VideoListener {
         // What the shared menu offers while ANALOG (ui/menu_caps.hpp).
         kestrel_ui::AnalogCaps analog_caps() const;
         uint64_t    an_reset_us_ = 0;         // Reset Picture pressed (its row says RESET for a moment)
+        uint64_t    an_preset_us_ = 0;        // Save / Load Preset pressed (its row says what was done for a moment)
+        int         an_preset_done_ = 0;      // 1 saved, 2 loaded, 0 nothing (a preset that holds none)
         // DISPLAY > No Signal IDLE SCREEN in ANALOG: no picture for 1.5 s, and
         // the HUD goes back to the idle screen - the receiver has
         // put nothing on screen since 1 s - until a picture warps in again

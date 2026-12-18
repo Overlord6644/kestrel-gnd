@@ -153,6 +153,8 @@ Receiver::Receiver(Settings& settings, const hal::Scanout* scanout, bool lowest_
     st_.colour = settings_.get(setting::analog_colour) != 0;
     no_signal_ = settings_.get(base::setting::no_signal);
     for (int i = 0; i < gnd::kAnalogOptCount; i++) st_.opt[i] = clamp_opt(i, settings_.get(opt_setting(i)));
+    for (int n = 1; n <= gnd::kPresetCount; n++)
+        if (settings_.get(setting::analog_preset_saved(n))) st_.presets_saved |= (uint8_t)(1u << (n - 1));
     flip_ = st_.opt[gnd::kOptFlip] != 0;
     // The receiver the box was last set to: started in it (the radio thread
     // starts analog first when this is set). Without the analog radio image
@@ -281,8 +283,14 @@ void Receiver::apply_option(int id) {
     // The radio's LO sits 3 MHz below the channel; AUTO leaves it there.
     case gnd::kOptFineTune: aa_set_lo_offset(-3000 + (v == gnd::kFineTuneAuto ? 0 : v * 1000)); break;
     case gnd::kOptGain: aa_set_gain(v == 0 ? -1 : 16 + 4 * v); break;   // levels 1 .. 10: gain 20 .. 56
+    // (kept by the engine and sent once a radio image that can switch per line runs)
+    case gnd::kOptDiversity: aa_set_diversity(v); break;
+    case gnd::kOptNarrow: aa_set_narrow(v); break;
+    case gnd::kOptWeakAssist: aa_set_weak_assist(v); break;
+    case gnd::kOptFadeHold: aa_set_fade_hold(v); break;
     case gnd::kOptBrightness: case gnd::kOptContrast: case gnd::kOptSaturation: case gnd::kOptHue:
-    case gnd::kOptGamma: case gnd::kOptBlackLevel: case gnd::kOptHighlights:
+    case gnd::kOptGamma: case gnd::kOptBlackLevel: case gnd::kOptWhiteLevel: case gnd::kOptHighlights:
+    case gnd::kOptColourTemp: case gnd::kOptTint:
         apply_picture();
         break;
     default: break;
@@ -302,6 +310,9 @@ void Receiver::apply_picture() {
     // hundredths (out = in^(100/gamma)): the same curve.
     p.gamma = (int)std::lround(100.0 * std::pow(2.0, opt(gnd::kOptGamma) / 10.0));
     p.highlights = opt(gnd::kOptHighlights);
+    p.white = opt(gnd::kOptWhiteLevel);   // IRE, as the engine takes it
+    p.temp = opt(gnd::kOptColourTemp);
+    p.tint = opt(gnd::kOptTint);
     aa_set_picture(&p);
 }
 
@@ -310,6 +321,30 @@ void Receiver::picture_reset() {
     set_sharpness(2);
     set_noise_reduction(true);
     set_colour(true);
+}
+
+// The presets: each option of kPresetOpts and the receiver's own three under
+// keys of preset n's (analog_preset), the preset marked as holding one.
+void Receiver::preset_save(int n) {
+    if (n < 1 || n > gnd::kPresetCount) return;
+    const gnd::AnalogState s = state();
+    for (int id : gnd::kPresetOpts) settings_.set(setting::analog_preset(n, gnd::kAnalogOpts[id].key, 0), s.opt[id]);
+    settings_.set(setting::analog_preset(n, setting::analog_sharpness.key, 0), s.sharpness);
+    settings_.set(setting::analog_preset(n, setting::analog_noise_reduction.key, 0), s.noise_reduction ? 1 : 0);
+    settings_.set(setting::analog_preset(n, setting::analog_colour.key, 0), s.colour ? 1 : 0);
+    settings_.set(setting::analog_preset_saved(n), true);
+    publish([n](gnd::AnalogState& st) { st.presets_saved |= (uint8_t)(1u << (n - 1)); });
+}
+bool Receiver::preset_load(int n) {
+    if (n < 1 || n > gnd::kPresetCount || !settings_.get(setting::analog_preset_saved(n))) return false;
+    // (each read with the setting's present value as its default: a key the
+    // preset lacks leaves that row as it is)
+    const gnd::AnalogState s = state();
+    for (int id : gnd::kPresetOpts) set_option(id, settings_.get(setting::analog_preset(n, gnd::kAnalogOpts[id].key, s.opt[id])));
+    set_sharpness(std::clamp(settings_.get(setting::analog_preset(n, setting::analog_sharpness.key, s.sharpness)), 0, 3));
+    set_noise_reduction(settings_.get(setting::analog_preset(n, setting::analog_noise_reduction.key, s.noise_reduction ? 1 : 0)) != 0);
+    set_colour(settings_.get(setting::analog_preset(n, setting::analog_colour.key, s.colour ? 1 : 0)) != 0);
+    return true;
 }
 
 // ---- the diagnostic capture ----------------------------------------------
@@ -366,6 +401,7 @@ void Receiver::apply_settings() {
     aa_tune(settings_.get(setting::analog_freq_mhz) * 1000);
     apply_option(gnd::kOptFineTune);
     apply_option(gnd::kOptGain);
+    for (int id : {gnd::kOptDiversity, gnd::kOptNarrow, gnd::kOptWeakAssist, gnd::kOptFadeHold}) apply_option(id);
     apply_option(gnd::kOptAspect);
     apply_picture();
 }
@@ -557,6 +593,7 @@ void Receiver::poll_engine() {
     aa_search_t q;
     aa_search_get(&q);
     const bool can_hold = aa_can_force_antenna() != 0;
+    const bool can_div = aa_can_diversity_scheme() != 0;
     // Steadiness: the line locks the engine lost a second (its sync slipping
     // on a weak or broken-up signal), over about 2 s (a poll is 50 ms).
     {
@@ -581,6 +618,7 @@ void Receiver::poll_engine() {
     a.pal = s.pal != 0;
     a.antenna = s.antenna;
     a.can_hold_antenna = can_hold;
+    a.can_diversity = can_div;
     a.freq_mhz = aa_tuned_khz() > 0 && !q.active ? (aa_tuned_khz() + 500) / 1000 : a.freq_mhz;
     a.search_active = q.active != 0;
     a.search_finished = q.finished != 0;
@@ -592,7 +630,8 @@ void Receiver::poll_engine() {
         if (q.hit[i].index >= 0 && q.hit[i].index < gnd::kAnalogSearchMax && q.hit[i].has_picture)
             a.picture[q.hit[i].index] = 1;
     const bool changed = a.locked != was.locked || a.pal != was.pal || a.antenna != was.antenna ||
-                         a.can_hold_antenna != was.can_hold_antenna || a.freq_mhz != was.freq_mhz ||
+                         a.can_hold_antenna != was.can_hold_antenna || a.can_diversity != was.can_diversity ||
+                         a.freq_mhz != was.freq_mhz ||
                          a.search_active != was.search_active || a.search_finished != was.search_finished ||
                          a.search_done != was.search_done || memcmp(a.level, was.level, sizeof a.level) != 0 ||
                          memcmp(a.picture, was.picture, sizeof a.picture) != 0;
@@ -618,6 +657,7 @@ void Receiver::poll_engine() {
     publish([&](gnd::AnalogState& st) {
         // (only the receiver's own figures: a setting changed meanwhile stays)
         st.locked = a.locked; st.pal = a.pal; st.antenna = a.antenna; st.can_hold_antenna = a.can_hold_antenna;
+        st.can_diversity = a.can_diversity;
         st.freq_mhz = a.freq_mhz; st.search_active = a.search_active; st.search_finished = a.search_finished;
         st.search_done = a.search_done; st.search_total = a.search_total;
         memcpy(st.level, a.level, sizeof st.level); memcpy(st.picture, a.picture, sizeof st.picture);

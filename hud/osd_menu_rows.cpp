@@ -176,11 +176,13 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
 }
 
 // The analog receiver's tabs (ui/menu_rows.hpp analog_rows): while it is on,
-// its Antenna where its radio image can hold one, and Hue but on a PAL picture.
+// its Antenna where its radio image can hold one, Diversity where it can
+// switch per line, and Hue but on a PAL picture.
 kestrel_ui::AnalogCaps OSD::analog_caps() const {
     kestrel_ui::AnalogCaps caps;
     caps.on = analog_on();
     caps.hold_antenna = analog_.can_hold_antenna;
+    caps.diversity = analog_.can_diversity;
     caps.hue = !(analog_.pal && analog_.locked);
     return caps;
 }
@@ -395,6 +397,17 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         if (analog_on()) {
             ReceiverControl& reset = action("analog_reset", "ENTER: RESET", "");
             if (an_reset_us_ && get_time_us() - an_reset_us_ < 3000000) reset.text = "RESET";
+            // Save / Load Preset: what was done, a moment; Load on a preset
+            // that holds none says so.
+            const int preset = analog_.opt[gnd::kOptPreset];
+            const bool saved = analog_.presets_saved & (1u << (preset - 1));
+            ReceiverControl& psave = action("analog_preset_save", "ENTER: SAVE", "");
+            ReceiverControl& pload = action("analog_preset_load", "ENTER: LOAD", "");
+            if (!saved) pload.text = "EMPTY";
+            if (an_preset_us_ && get_time_us() - an_preset_us_ < 3000000) {
+                if (an_preset_done_ == 1) psave.text = "SAVED";
+                else if (an_preset_done_ == 2) pload.text = "LOADED";
+            }
             ReceiverControl& diag = action("analog_diag", "ENTER: CAPTURE", "");
             if (analog_.diag == 1) { diag.text = "CAPTURING"; diag.enabled = false; }
             else if (analog_.diag == 2) diag.text = std::string("SAVED ") + analog_.diag_file;
@@ -565,6 +578,14 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
     if (id == "analog_reset") {
         if (parts_.analog) parts_.analog->picture_reset();
         an_reset_us_ = get_time_us();
+        return true;
+    }
+    if (id == "analog_preset_save" || id == "analog_preset_load") {
+        if (!parts_.analog) return true;
+        const int n = analog_.opt[gnd::kOptPreset];
+        if (id == "analog_preset_save") { parts_.analog->preset_save(n); an_preset_done_ = 1; }
+        else an_preset_done_ = parts_.analog->preset_load(n) ? 2 : 0;
+        an_preset_us_ = get_time_us();
         return true;
     }
     if (id == "analog_diag") { if (parts_.analog) parts_.analog->diag_capture(); return true; }

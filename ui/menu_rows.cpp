@@ -495,7 +495,9 @@ std::vector<MenuRow> analog_rows(int tab, const AnalogCaps& caps) {
             rows.push_back(external("analog_ant", "Antenna",
                 "AUTO: the radio takes the better of its two antennas, picture by picture. A or B keeps to one, to "
                 "compare them or to find a broken one."));
+        if (caps.diversity) opt(gnd::kOptDiversity);
         opt(gnd::kOptGain);
+        for (int id : {gnd::kOptNarrow, gnd::kOptWeakAssist, gnd::kOptFadeHold}) opt(id);
     } else if (tab == 0) {
         rows.push_back(external("analog_std", "Video Standard",
             "The camera's TV standard. AUTO detects NTSC or PAL; set it by hand if the picture rolls, or to lock "
@@ -503,7 +505,9 @@ std::vector<MenuRow> analog_rows(int tab, const AnalogCaps& caps) {
         for (int id : {gnd::kOptBrightness, gnd::kOptContrast, gnd::kOptSaturation}) opt(id);
         // Last of the colour rows, so its going moves only the ones after it.
         if (caps.hue) opt(gnd::kOptHue);
-        for (int id : {gnd::kOptGamma, gnd::kOptBlackLevel, gnd::kOptHighlights}) opt(id);
+        for (int id : {gnd::kOptGamma, gnd::kOptBlackLevel, gnd::kOptWhiteLevel, gnd::kOptHighlights,
+                       gnd::kOptColourTemp, gnd::kOptTint})
+            opt(id);
         rows.push_back(external("analog_sharp", "Sharpness",
             "How much the picture's edges are sharpened, from SOFT to CRISP. Sharper shows more detail, and more "
             "of a weak signal's noise."));
@@ -512,7 +516,14 @@ std::vector<MenuRow> analog_rows(int tab, const AnalogCaps& caps) {
             "received."));
         rows.push_back(external("analog_colour", "Colour", "OFF shows black and white, which can look cleaner on a weak signal."));
         for (int id : {gnd::kOptFlip, gnd::kOptAspect}) opt(id);
-        rows.push_back(external("analog_reset", "Reset Picture", "Puts every row of this tab back to how it started."));
+        opt(gnd::kOptPreset);
+        rows.push_back(external("analog_preset_save", "Save Preset",
+            "Keeps the picture - Brightness to Tint, Sharpness, Noise Reduction and Colour - in the preset chosen "
+            "above, in place of what it held."));
+        rows.push_back(external("analog_preset_load", "Load Preset",
+            "Sets the picture from the preset chosen above. Flip and Aspect Ratio stay as they are."));
+        rows.push_back(external("analog_reset", "Reset Picture",
+            "Puts every row of this tab back to how it started. The presets keep what they hold."));
     } else if (tab == 6) {
         rows.push_back(external("analog_signal", "Signal", "The signal's carrier to noise, and the radio's gain in use."));
         rows.push_back(external("analog_ant_use", "Antenna Use",

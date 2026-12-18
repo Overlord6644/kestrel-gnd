@@ -28,6 +28,7 @@ struct AnalogState {
     bool pal = false;           // its standard
     int antenna = 0;            // the chain of the last frame: 0 A, 1 B
     bool can_hold_antenna = false;
+    bool can_diversity = false; // its radio image can switch the antenna per line (RADIO > Diversity)
     float cn_db = 0;            // carrier to noise
     int quality = 0;            // 0..100, from cn_db (the HUD's bar)
     uint64_t lock_losses = 0;
@@ -57,6 +58,7 @@ struct AnalogState {
     int diag = 0;
     char diag_file[64] = {0};
     char error[64] = {0};       // why the last switch failed ("" = it did not)
+    uint8_t presets_saved = 0;  // VIDEO's presets holding a picture: bit n-1 for preset n
     AnalogState() { for (int i = 0; i < kAnalogOptCount; i++) opt[i] = kAnalogOpts[i].def; }
 };
 
@@ -86,6 +88,11 @@ public:
     // VIDEO > Reset Picture: the picture's options (kPictureOpts), Sharpness,
     // Noise Reduction and Colour back to their defaults.
     virtual void picture_reset() {}
+    // VIDEO > Save Preset / Load Preset: the picture (kPresetOpts, Sharpness,
+    // Noise Reduction and Colour) kept in preset n (1 .. 3), or set from it;
+    // false: preset n holds none.
+    virtual void preset_save(int n) { (void)n; }
+    virtual bool preset_load(int n) { (void)n; return false; }
     // One second of the radio's raw samples and the engine's state, as one
     // .zip in the recordings folder, for a bug report (state().diag).
     virtual void diag_capture() {}

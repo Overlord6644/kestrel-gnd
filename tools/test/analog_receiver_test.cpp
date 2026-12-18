@@ -21,6 +21,10 @@
 // - The Receiver starts in the receiver it was last set to, only when the
 //   analog image is there; a switch is saved; a switch to analog without the
 //   image is refused and saves nothing.
+// - RADIO's reception rows and VIDEO's newer picture rows start at
+//   AnalogAscention's defaults and are kept; a preset keeps the picture
+//   (not Flip or Aspect Ratio) and gives it back after a restart, and one
+//   that holds none gives nothing.
 //   cmake -DKESTREL_TESTS=ON ... && ctest
 #include <sys/stat.h>
 #include <unistd.h>
@@ -373,6 +377,54 @@ int main() {
             s.load(file);
             analog::Receiver r(s, nullptr, false, p);      // never set: HD
             CHECK(!r.wants_analog());
+        }
+    }
+
+    // ---- the reception's rows, the newer picture rows and the presets
+    {
+        const std::string file = d + "/presets.yaml";
+        put(file, "");
+        {
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);
+            const gnd::AnalogState a = r.state();
+            CHECK(a.opt[gnd::kOptDiversity] == 2 && a.opt[gnd::kOptNarrow] == 1);
+            CHECK(a.opt[gnd::kOptWeakAssist] == 1 && a.opt[gnd::kOptFadeHold] == 1000);
+            CHECK(a.opt[gnd::kOptWhiteLevel] == 100 && a.opt[gnd::kOptColourTemp] == 0 && a.opt[gnd::kOptTint] == 0);
+            CHECK(a.opt[gnd::kOptPreset] == 1 && a.presets_saved == 0);
+            r.set_option(gnd::kOptNarrow, 2);
+            r.set_option(gnd::kOptFadeHold, 0);
+            r.set_option(gnd::kOptWhiteLevel, 110);
+            r.set_option(gnd::kOptTint, -60);       // clamped to its range
+            CHECK(r.state().opt[gnd::kOptTint] == -50);
+            CHECK(!r.preset_load(2));               // holds none
+            r.set_option(gnd::kOptBrightness, 10);
+            r.set_sharpness(3);
+            r.set_colour(false);
+            r.preset_save(2);
+            CHECK(r.state().presets_saved == 2);
+            r.picture_reset();
+            CHECK(r.state().opt[gnd::kOptWhiteLevel] == 100 && r.state().opt[gnd::kOptTint] == 0);
+            CHECK(r.state().opt[gnd::kOptBrightness] == 0 && r.state().colour && r.state().sharpness == 2);
+            r.set_option(gnd::kOptFlip, 1);
+            s.flush();
+        }
+        {
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);
+            gnd::AnalogState a = r.state();
+            CHECK(a.opt[gnd::kOptNarrow] == 2 && a.opt[gnd::kOptFadeHold] == 0 && a.presets_saved == 2);
+            CHECK(a.opt[gnd::kOptWhiteLevel] == 100 && a.opt[gnd::kOptFlip] == 1);
+            CHECK(!r.preset_load(1) && !r.preset_load(4));
+            CHECK(r.preset_load(2));
+            a = r.state();
+            CHECK(a.opt[gnd::kOptBrightness] == 10 && a.opt[gnd::kOptWhiteLevel] == 110 && a.opt[gnd::kOptTint] == -50);
+            CHECK(a.sharpness == 3 && !a.colour && a.noise_reduction);
+            CHECK(a.opt[gnd::kOptFlip] == 1 && a.opt[gnd::kOptNarrow] == 2);   // not a preset's
+            CHECK(s.all_text().find("analog_preset2_brightness: 10\n") != std::string::npos);
+            CHECK(s.all_text().find("analog_preset2_saved: true\n") != std::string::npos);
         }
     }
 
