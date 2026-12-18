@@ -92,5 +92,6 @@ class VdecV4l2 final : public Vdec {
     static inline std::atomic<int> picture_state_{0};
     std::atomic<uint64_t> frames_{0}, dropped_{0}, last_frame_us_{0};
     std::atomic<uint64_t> overflows_{0}, oversized_{0}, capture_errors_{0}, peak_pending_{0}, peak_wait_us_{0};
+    unsigned long oversized_in_ = 0;   // pictures past packet_bytes, refused (under mutex_)
     std::atomic<uint64_t> held_{0}, copied_{0};
 };

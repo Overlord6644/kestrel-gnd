@@ -17,7 +17,11 @@
 #include <unistd.h>
 
 namespace {
-constexpr unsigned max_buffers = 32, packet_bytes = 4 * 1024 * 1024;
+// A picture's compressed bytes, at most: the driver keeps a ring of four
+// times this besides the buffers, all from the codec's pool (107 MB on the
+// P1 ground units, where 4 MB here held 32 MB). A 1080p keyframe is a few
+// hundred KB.
+constexpr unsigned max_buffers = 32, packet_bytes = 1024 * 1024;
 // Native SDIO delivers several complete pictures in a single read. Capacity is
 // burst tolerance, not a playout delay: the decoder drains immediately.
 // Picture count alone does not measure latency: narrow-band SDIO can deliver
@@ -182,9 +186,18 @@ void VdecV4l2::feed_picture(const bus::PictureRef &pic, int64_t pts, uint64_t re
 }
 void VdecV4l2::enqueue(const uint8_t *data, int len, const bus::PictureRef *pic, int64_t pts, uint64_t recv,
                        uint8_t nal, uint32_t enc, uint32_t proc, bool key) {
-    if (len <= 0 || unsigned(len) > packet_bytes || quit_ || failed_)
+    if (len <= 0 || quit_ || failed_)
         return;
     std::lock_guard<std::mutex> lock(mutex_);
+    if (unsigned(len) > packet_bytes) {
+        // Past the decoder's buffers: lost, and what comes after it with it.
+        if (!oversized_in_++)
+            fprintf(stderr, "v4l2: a %d-byte picture past the %u-byte buffers - waiting for a keyframe\n", len,
+                    packet_bytes);
+        ready_ = false;
+        ++dropped_;
+        return;
+    }
     const bool hevc = codec_ == VideoCodec::H265;
     int parameter = hevc ? (nal >= 32 && nal <= 34 ? nal - 32 : -1) : (nal == 7 ? 0 : nal == 8 ? 1 : -1);
     if (parameter >= 0) {
