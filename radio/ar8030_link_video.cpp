@@ -317,7 +317,10 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
     if (vstrip_) {
         // A strip: into its own stream (radio/strip_video).
         if (!strips_ && strips_supported())
+        {
             strips_.reset(new radio::StripVideo(codec, decode_enabled, model_, *this, strip_decoder_, strip_joiner_()));
+            if (strip_sei_) strips_->set_sei_tap(strip_sei_);
+        }
         if (!strips_ || !strips_->nal(nal, len, rx_us, vhdr_)) return;
     } else if (!video_.nal(nal, len, rx_us, vhdr_)) {
         return;
@@ -423,16 +426,24 @@ void Ar8030Link::consume(const uint8_t* data, size_t len) {
 }
 
 // A recording of the stream: strips are no one stream to record (each its
-// own, of its rows), so while it runs the air unit is asked for whole
-// pictures, and for its strips again once it stops. A SCREEN recording takes
-// the joined pictures and needs none of this.
+// own, of its rows). Where the receiver records the pictures it has joined
+// (dvr/strips_recording, its own encoder) the air unit keeps its strips and
+// REC changes nothing on the screen. Otherwise - no such encoder, or none to
+// be had - the air unit is asked for whole pictures while it runs, and for
+// its strips again once it stops: a moment without a picture at each. A
+// SCREEN recording takes the joined pictures and needs none of this.
 void Ar8030Link::check_rec_stream() {
     const bool rec = video_.sinks_need_stream();
-    if (rec == rec_stream_) return;
+    const bool whole = rec && !(strips_rec_ok_ && strips_rec_ok_());
+    const bool strips_on = air_strips_max_ >= 2 && strips.load() >= 2;
+    if (rec != rec_stream_.load() && rec && !whole && strips_on)
+        printf("ar8030: a STREAM recording - the strips stay, the receiver records the pictures it joins\n");
     rec_stream_ = rec;
-    if (air_strips_max_ < 2 || strips.load() < 2) return;
-    printf("ar8030: %s\n", rec ? "a STREAM recording - whole pictures asked of the air unit while it runs"
-                               : "the STREAM recording stopped - strips asked of the air unit again");
+    if (whole == rec_whole_.load()) return;
+    rec_whole_ = whole;
+    if (!strips_on) return;
+    printf("ar8030: %s\n", whole ? "a STREAM recording - whole pictures asked of the air unit while it runs"
+                                 : "the STREAM recording stopped - strips asked of the air unit again");
     strips_asked_ms_ = now_ms();
     request_setting(CAM_STRIPS, strips_wanted());
 }

@@ -214,6 +214,11 @@ typedef struct
     // 'hint' Hint track
     unsigned handler_type;
 
+    // fpvOS: a timed metadata track's sample entry ('mett' or 'gpmd', 0 for
+    // any other) and a 'mett' entry's mime_format (at most 63 bytes kept).
+    unsigned sample_entry;
+    char mime[64];
+
     // Track duration: 64-bit value split into 2 variables
     unsigned duration_hi;
     unsigned duration_lo;
@@ -651,6 +656,8 @@ enum
     BOX_sync    = FOUR_CHAR_INT( 's', 'y', 'n', 'c' ),//OCRReferenceAtomType
     BOX_ipir    = FOUR_CHAR_INT( 'i', 'p', 'i', 'r' ),//IPIReferenceAtomType
     BOX_mp4s    = FOUR_CHAR_INT( 'm', 'p', '4', 's' ),//MPEGSampleEntryAtomType
+    BOX_mett    = FOUR_CHAR_INT( 'm', 'e', 't', 't' ),//TextMetaDataSampleEntry (fpvOS)
+    BOX_gpmd    = FOUR_CHAR_INT( 'g', 'p', 'm', 'd' ),//GoPro metadata sample entry (fpvOS)
     BOX_mp4a    = FOUR_CHAR_INT( 'm', 'p', '4', 'a' ),//MPEGAudioSampleEntryAtomType
     BOX_mp4v    = FOUR_CHAR_INT( 'm', 'p', '4', 'v' ),//MPEGVisualSampleEntryAtomType
 
@@ -3708,6 +3715,30 @@ broken_android_meta_hack:
                 ERROR("broken file structure!");
             }
             SKIP(6*1 + 2/*Base SampleEntry*/);
+            break;
+
+        // fpvOS: the unified recording's data tracks, found by their entry
+        // and mime (TextMetaDataSampleEntry: content_encoding, mime_format).
+        case BOX_gpmd:
+        case BOX_mett:
+            if (!tr)
+            {
+                ERROR("broken file structure!");
+            }
+            SKIP(6*1 + 2/*Base SampleEntry*/);
+            tr->sample_entry = box_name;
+            tr->mime[0] = 0;
+            if (box_name == BOX_mett)
+            {
+                unsigned n = 0, field = 0, c;
+                while (payload_bytes && field < 2)
+                {
+                    c = READ(1);
+                    if (!c) { field++; continue; }
+                    if (field == 1 && n + 1 < sizeof(tr->mime)) tr->mime[n++] = (char)c;
+                }
+                tr->mime[n] = 0;
+            }
             break;
 
         case BOX_mp4a:

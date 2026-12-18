@@ -1,0 +1,244 @@
+#pragma once
+// The recording on AR9311 receivers with an encoder: the decoded pictures -
+// the ones on the screen, joined strips or whole pictures - coded again by
+// the receiver's own encoder. One kind of file whatever the air unit sends:
+// plays anywhere, a keyframe a second.
+//
+// Strips are no one stream to record: each is its own, of its own rows, coded
+// past each join. Before this, REC asked the air unit for whole pictures and,
+// at stop, for strips again - and each switch cost the live picture ~0.4 s
+// (the air unit's encoders made anew, the receiver's decoders swapped, a
+// keyframe waited for): black, and the link warning's red edge. Now the air
+// unit keeps its strips, and starting or stopping a recording changes nothing
+// the pilot sees. Whole pictures are recorded the same way (not as they came,
+// with intra refresh's one keyframe), so every recording seeks.
+//
+// The screen comes first: each picture goes to it before the encoder is
+// offered it, and the encoder takes one only while it has none in hand - a
+// picture it cannot take is left out of the recording, never waited for.
+// The recording's pictures are timed by when they came (their durations
+// follow), so one left out is a picture shown longer, not a jump.
+//
+// The air unit's IMU samples (its suffix SEI) go into the re-encoded picture
+// they came with, so the gyro track is as before: by the strips' picture
+// number (sei), or by the air unit's capture stamp for whole pictures
+// (sei_at_capture, through SeiTap on the radio's video).
+//
+// An encoder that cannot be had (none, or no codec memory) says so (failed):
+// the stream is then recorded as it comes, and the radio asks the air unit
+// for whole pictures while recording, as before.
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+#include "base/bus.hpp"
+#include "dvr/recording_target.hpp"
+#include "hal/picture_encoder.hpp"
+#include "hal/vdec.hpp"
+
+namespace dvr {
+
+using hal::PictureEncoder;
+
+class StripsRecording final : public hal::FrameSink {
+public:
+    using MakeEncoder = std::function<std::unique_ptr<PictureEncoder>(PictureEncoder::Output)>;
+    StripsRecording(std::shared_ptr<hal::FrameSink> screen, RecordingTarget& target, const MakeEncoder& make)
+        : screen_(std::move(screen)), target_(target), enc_(make([this](PictureEncoder::Coded&& c) { coded(std::move(c)); })) {}
+
+    // ---- hal::FrameSink, from the joiner's thread ----
+    void queue_frame(std::shared_ptr<DecodedUnit> du) override {
+        // Its time: its capture by the radio clock (as the stream recording
+        // times its pictures), else when its top strip came - which jitters
+        // by the radio's few ms, too much for even durations.
+        const uint64_t us = !du ? 0 : du->slices && du->slices->frame_cap_us ? du->slices->frame_cap_us : du->recv_ts;
+        std::shared_ptr<DecodedUnit> mine = du;
+        screen_->queue_frame(std::move(du));   // the screen first
+        if (!mine || !enc_) return;
+        learn_fps(us);
+        const bool rec = target_.is_recording();
+        const uint64_t session = target_.session();
+        if (!rec) {
+            if (open_) { enc_->new_stream(); open_ = false; }
+            return;
+        }
+        if (open_ && session != session_.load()) enc_->new_stream();   // a new recording: a new keyframe
+        session_ = session;
+        open_ = true;
+        const uint64_t air_cap = mine->slices ? mine->slices->air_cap_us : 0;
+        const int64_t pic = (int64_t)mine->pts;
+        if (enc_->offer(mine, us, fps_)) {
+            offered_++;
+            if (air_cap) {
+                std::lock_guard<std::mutex> lk(sei_m_);
+                caps_[(uint64_t)pic % kSei] = {pic, air_cap};
+            }
+        } else skipped_++;
+    }
+    void request_flush() override {
+        if (enc_) enc_->release();
+        open_ = false;
+        screen_->request_flush();
+    }
+
+    // The air unit's suffix SEI that came with picture pic (its IMU samples),
+    // no start code - from the radio thread.
+    void sei(int64_t pic, const uint8_t* nal, size_t len) {
+        if (!len || len > 4096) return;
+        std::lock_guard<std::mutex> lk(sei_m_);
+        Sei& s = sei_[(uint64_t)pic % kSei];
+        if (s.pic != pic) { s.pic = pic; s.bytes.clear(); }
+        static const uint8_t sc[4] = {0, 0, 0, 1};
+        s.bytes.insert(s.bytes.end(), sc, sc + 4);
+        s.bytes.insert(s.bytes.end(), nal, nal + len);
+    }
+
+    // The same for a whole picture, by the air unit's capture stamp of it
+    // (its clock) - from the radio thread.
+    void sei_at_capture(uint64_t air_cap_us, const uint8_t* nal, size_t len) {
+        if (!air_cap_us || !len || len > 4096) return;
+        std::lock_guard<std::mutex> lk(sei_m_);
+        // Stamps are not dense: the slot already its, else the next in turn.
+        Sei* at = nullptr;
+        for (Sei& x : sei_cap_) if (x.pic == (int64_t)air_cap_us) at = &x;
+        if (!at) {
+            at = &sei_cap_[cap_next_++ % kSei];
+            at->pic = (int64_t)air_cap_us;
+            at->bytes.clear();
+        }
+        Sei& s = *at;
+        static const uint8_t sc[4] = {0, 0, 0, 1};
+        s.bytes.insert(s.bytes.end(), sc, sc + 4);
+        s.bytes.insert(s.bytes.end(), nal, nal + len);
+    }
+
+    // The recording is made from the decoded pictures (no stream recorded as
+    // it comes, no switch to whole pictures): an encoder that has not failed.
+    bool available() const { return enc_ && !enc_->failed(); }
+
+    unsigned long offered() const { return offered_; }
+    unsigned long skipped() const { return skipped_; }
+
+private:
+    // From the encoder's thread: into the recording it was made for.
+    void coded(PictureEncoder::Coded&& c) {
+        if (!c.au || c.au->empty()) return;
+        const uint64_t session = session_.load();
+        if (!target_.is_recording() || target_.session() != session) return;
+        // Each recording's sets at its first keyframe (the recorder may have
+        // had the air unit's whole pictures' since), and again if they change.
+        // A keyframe brings its sets (the encoder prepends them): by its
+        // flag, or by the sets themselves where a driver sets no flag.
+        {
+            auto ps = param_sets(*c.au);
+            if (!ps.empty() && (ps != last_ps_ || ps_session_ != session)) {
+                last_ps_ = ps;
+                ps_session_ = session;
+                target_.set_parameter_sets(ps);
+            }
+        }
+        if (ps_session_ != session) return;   // not before its first keyframe
+        {
+            std::lock_guard<std::mutex> lk(sei_m_);
+            auto take = [&](Sei& s, int64_t key) {
+                if (s.pic != key || s.bytes.empty()) return;
+                c.au->insert(c.au->end(), s.bytes.begin(), s.bytes.end());
+                s.bytes.clear();
+            };
+            take(sei_[(uint64_t)c.pic % kSei], c.pic);
+            const Cap& cap = caps_[(uint64_t)c.pic % kSei];
+            if (cap.pic == c.pic)
+                for (Sei& x : sei_cap_) take(x, (int64_t)cap.air_us);
+        }
+        target_.feed(std::move(c.au), c.us);
+    }
+
+    // Its VPS, SPS and PPS (Annex-B, each with its start code).
+    static std::vector<std::vector<uint8_t>> param_sets(const std::vector<uint8_t>& au) {
+        std::vector<std::vector<uint8_t>> out;
+        const size_t n = au.size();
+        size_t i = 0;
+        auto next_sc = [&](size_t from) {
+            for (size_t j = from; j + 3 <= n; j++)
+                if (au[j] == 0 && au[j + 1] == 0 && au[j + 2] == 1) return j;
+            return n;
+        };
+        i = next_sc(0);
+        while (i < n) {
+            const size_t start = i + 3;
+            size_t end = next_sc(start);
+            size_t stop = end;
+            while (stop > start && au[stop - 1] == 0) stop--;   // a 4-byte start code's leading zero
+            if (start < stop) {
+                const int type = (au[start] >> 1) & 0x3f;
+                if (type == 32 || type == 33 || type == 34) {
+                    std::vector<uint8_t> ps = {0, 0, 0, 1};
+                    ps.insert(ps.end(), au.begin() + (long)start, au.begin() + (long)stop);
+                    out.push_back(std::move(ps));
+                } else if (type < 32) {
+                    break;   // the picture's slices: the sets are before them
+                }
+            }
+            i = end;
+        }
+        return out;
+    }
+
+    // The pictures' rate, from when they came: what the encoder's rate
+    // control is given.
+    void learn_fps(uint64_t us) {
+        if (last_us_ && us > last_us_) {
+            const uint64_t d = us - last_us_;
+            if (d > 2000 && d < 100000) {
+                gap_us_ = gap_us_ ? (gap_us_ * 15 + d) / 16 : d;
+                fps_ = (int)((1000000 + gap_us_ / 2) / gap_us_);
+                if (fps_ < 10) fps_ = 10;
+                if (fps_ > 120) fps_ = 120;
+            }
+        }
+        last_us_ = us;
+    }
+
+    std::shared_ptr<hal::FrameSink> screen_;
+    RecordingTarget& target_;
+    std::unique_ptr<PictureEncoder> enc_;
+    bool open_ = false;                   // the joiner's thread
+    std::atomic<uint64_t> session_{0};    // the recording the encoder works for
+    std::vector<std::vector<uint8_t>> last_ps_;   // the encoder's thread...
+    uint64_t ps_session_ = 0;                     // ...and the recording they went to
+    uint64_t last_us_ = 0, gap_us_ = 0;
+    int fps_ = 60;
+    unsigned long offered_ = 0, skipped_ = 0;
+
+    struct Sei {
+        int64_t pic = -1;
+        std::vector<uint8_t> bytes;   // Annex-B
+    };
+    struct Cap {
+        int64_t pic = -1;
+        uint64_t air_us = 0;          // the air unit's capture stamp of it
+    };
+    static constexpr int kSei = 16;
+    std::mutex sei_m_;
+    Sei sei_[kSei];                   // by the strips' picture number
+    Sei sei_cap_[kSei];               // by the air unit's capture stamp (whole pictures)
+    Cap caps_[kSei];                  // each picture offered: its capture stamp
+    unsigned cap_next_ = 0;
+};
+
+// The air unit's suffix SEI of whole pictures, from the radio's video into the
+// recording (the picture's pts there is its capture stamp, its clock).
+class SeiTap final : public bus::VideoSink {
+public:
+    explicit SeiTap(std::shared_ptr<StripsRecording> rec) : rec_(std::move(rec)) {}
+    void on_suffix_sei(const uint8_t* nal, size_t len, uint64_t pts) override { rec_->sei_at_capture(pts, nal, len); }
+    bool wants_pictures() const override { return false; }
+
+private:
+    std::shared_ptr<StripsRecording> rec_;
+};
+
+}  // namespace dvr

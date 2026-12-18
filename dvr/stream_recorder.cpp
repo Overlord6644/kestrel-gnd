@@ -39,16 +39,15 @@ StreamRecorder::~StreamRecorder() {
     {std::lock_guard<std::mutex> lock(mutex_);shutdown_=true;}
     wake_.notify_one(); worker_.join();
 }
-StreamRecorder::State StreamRecorder::state() const {std::lock_guard<std::mutex> lock(mutex_);auto s=state_;s.telemetry_error=telemetry_.error();if(!s.recording && telemetry_.pending())s.finishing=true;return s;}
+StreamRecorder::State StreamRecorder::state() const {std::lock_guard<std::mutex> lock(mutex_);return state_;}
 void StreamRecorder::set_telemetry(std::shared_ptr<const media::TelemetrySample> sample) {
-    inbox_->put_readings(sample,rec_now_us());
-    std::lock_guard<std::mutex> lock(mutex_);latest_telemetry_=std::move(sample);
+    inbox_->put_readings(std::move(sample),rec_now_us());
 }
 void StreamRecorder::toggle() {
     std::lock_guard<std::mutex> lock(mutex_);
     if(requested_) {requested_=false; Item item;item.kind=Item::Stop;queue_.push_back(std::move(item));}
     else {
-        ++session_; requested_=true;latest_telemetry_=std::make_shared<media::TelemetrySample>();
+        ++session_; requested_=true;
         Item item; item.kind=Item::Start;queue_.push_back(std::move(item));
     }
     wake_.notify_one();
@@ -66,7 +65,7 @@ void StreamRecorder::enqueue(Item item) {
         state_.error="Recording storage cannot keep up";
         requested_=false; Item stop;stop.kind=Item::Stop;queue_.push_back(std::move(stop));wake_.notify_one();return;
     }
-    if(item.kind==Item::Frame){item.telemetry=latest_telemetry_;item.rx=rec_now_us();}
+    if(item.kind==Item::Frame)item.rx=rec_now_us();
     queued_+=item.size();queue_.push_back(std::move(item));wake_.notify_one();
 }
 void StreamRecorder::set_parameter_sets(const std::vector<std::vector<uint8_t>>& ps) {Item i;i.kind=Item::Params;i.params=ps;enqueue(std::move(i));}
@@ -89,7 +88,7 @@ void StreamRecorder::run() {
     auto& params=track.params();
     // frames: the recording's pictures (state_.frames), across its files;
     // file_frames: the open file's.
-    uint64_t frames=0,file_frames=0,ticks=0;
+    uint64_t frames=0,file_frames=0;
     std::string file;
     // A picture is written once the next is in: its duration is the time to
     // the next, not since the one before (DVR::run_dvr's rule). After a gap
@@ -114,7 +113,7 @@ void StreamRecorder::run() {
     storage();
     auto storage_time=std::chrono::steady_clock::now();
     // The held picture out, lasting until next_us (0: unknown, nominal).
-    // Its telemetry at its own start. It counted as recorded once taken
+    // It counted as recorded once taken
     // (state_.frames); one the muxer refuses counts as dropped instead.
     auto put_held=[&](uint64_t next_us) {
         if(!have_held) return;
@@ -124,11 +123,7 @@ void StreamRecorder::run() {
         const int d=track.duration(h.us,next_us);
         const int rc=track.write_picture(h.bytes(),h.size(),d,h.rx);
         if(rc!=MP4E_STATUS_OK && rc!=MP4E_STATUS_BAD_ARGUMENTS) throw std::runtime_error("Recording write failed");
-        // TODO(overlay track): the sidecar goes once track 3 records the HUD
-        // as pixels - the JSON track (4) already has the readings; only the
-        // AR9311's playback HUD (hud_v1, grid, motion.*) still reads it.
-        if(rc==MP4E_STATUS_OK){telemetry_.append(ticks*1000000/90000,h.telemetry);ticks+=d;}
-        else {--file_frames;std::lock_guard<std::mutex> lock(mutex_);state_.frames=--frames;++state_.dropped;}
+        if(rc!=MP4E_STATUS_OK) {--file_frames;std::lock_guard<std::mutex> lock(mutex_);state_.frames=--frames;++state_.dropped;}
     };
     auto set_active=[&](const std::string& path) {
         std::lock_guard<std::mutex> lock(active_->mutex);
@@ -146,7 +141,6 @@ void StreamRecorder::run() {
         // The last picture first, nominal: there is no next.
         if(track.is_open()) {try{put_held(0);}catch(const std::exception&){}}
         have_held=false;held=Item();
-        if(fd>=0)telemetry_.finish();
         track.close();
         bool ok=true;
         if(writer && !writer->finish()) {
@@ -179,7 +173,7 @@ void StreamRecorder::run() {
     // keyframe, as at REC start. keep: a file just finished, which the
     // card's clean-up leaves.
     auto open_file=[&](const std::string& keep) {
-        file_frames=0;ticks=0;file.clear();
+        file_frames=0;file.clear();
         struct statvfs space{};
         if(directory_.empty()) throw std::runtime_error("No recording folder configured");
         // Room on the card first, from the oldest finished recordings.
@@ -201,7 +195,6 @@ void StreamRecorder::run() {
         }
         if(fd<0) {file.clear();throw std::runtime_error(std::string("Create recording: ")+strerror(errno));}
         set_active(file);
-        telemetry_.begin(file);
         // The writer keeps room on the card while it writes (never
         // this file) and says when the card stops taking it: the
         // recording ends then, with the reason shown.
@@ -220,8 +213,8 @@ void StreamRecorder::run() {
     // that file is finished as if REC had been pressed, and the recording
     // goes on in a new one with the new sets in its own hvcC. One decoder
     // configuration cannot hold both modes - their sets share ids. The
-    // recording stays on throughout (state_.recording, the telemetry track
-    // in step with each file); it ends only if the card fails either file.
+    // recording stays on throughout (state_.recording, each file with its
+    // own data tracks); it ends only if the card fails either file.
     auto next_file=[&] {
         const std::string done=file;
         if(!finish_file()) throw std::runtime_error("Recording storage write failed");

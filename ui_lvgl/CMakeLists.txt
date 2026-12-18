@@ -21,7 +21,7 @@ target_include_directories(kg_lvgl_core PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(kg_lvgl_core PUBLIC kg_ui)
 target_compile_options(kg_lvgl_core PRIVATE -Wall -Wextra -Wpedantic)
 add_library(kg_lvgl_view STATIC hud_view.cpp hud_arena.cpp vector_hud.cpp hud_renderer.cpp
-    perspective_text.cpp hud_source.cpp display.cpp view.cpp view_tricks.cpp view_stats.cpp view_overlay.cpp idle_scene.cpp betaflight.cpp)
+    perspective_text.cpp hud_source.cpp display.cpp view.cpp view_tricks.cpp view_stats.cpp view_overlay.cpp view_replay_overlay.cpp idle_scene.cpp betaflight.cpp)
 target_link_libraries(kg_lvgl_view PUBLIC kg_lvgl_core lvgl m pthread)
 if(TARGET kestrel-idle-assets)
     add_dependencies(kg_lvgl_view kestrel-idle-assets)

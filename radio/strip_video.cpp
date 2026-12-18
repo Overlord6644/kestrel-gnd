@@ -68,6 +68,7 @@ bool StripVideo::nal(const uint8_t* nal, size_t len, uint64_t recv_us, VideoOut:
         s.last = hdr.last;
         s.ov = hdr.strip_ov;
     }
+    if (sei_tap_ && codec_ == VideoCodec::H265 && len > 2 && ((nal[0] >> 1) & 0x3f) == 40) sei_tap_(pic_, nal, len);
     joiner_->arriving(k, pic_, hdr.last, hdr.strip_ov);
     // To the strip's own stream a picture is one slice, which ends it.
     VideoOut::SliceHeader h = hdr;

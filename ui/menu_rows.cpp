@@ -435,9 +435,10 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
 
 std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p) {
     std::vector<MenuRow> rows;
+    // Not a choice where the screen is no source: a reading, nothing to explain.
     MenuRow source = external("dvr_source", "Source", caps.screen_source
         ? "What REC captures: the FPV stream, or the screen."
-        : "Records the FPV stream as the air unit sends it: full quality, no HUD.");
+        : "");
     source.editable = caps.screen_source;
     rows.push_back(source);
     if (caps.record)

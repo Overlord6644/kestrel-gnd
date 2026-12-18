@@ -293,7 +293,7 @@ void Ar8030Link::send_air_handshake(bool link_up, int only_first) {
             // so later and asks for nothing more then.
             const int smax = settings_.get(radio::setting::air_strips(sky_cfg_key));
             const int s = strips.load();
-            if (strips_supported() && smax > 1 && s > 1 && !rec_stream_ && ctrl_sockfd >= 0) {
+            if (strips_supported() && smax > 1 && s > 1 && !rec_whole_ && ctrl_sockfd >= 0) {
                 hs_strips_n_ = std::min(s, smax);
                 hs_ask_strips(hs_strips_n_, "as last time");
             }

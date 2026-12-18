@@ -36,7 +36,14 @@ public:
     // and the joiner is told (one decoding the strips itself lets go).
     void whole_pictures();
     void relearn();
+    // The air unit's suffix SEI (its IMU samples, after a picture's last
+    // strip), with the picture's number as the joiner has it: for a STREAM
+    // recording made from the joined pictures (dvr/strips_recording). The
+    // radio thread.
+    using SeiTap = std::function<void(int64_t pic, const uint8_t* nal, size_t len)>;
+    void set_sei_tap(SeiTap tap) { sei_tap_ = std::move(tap); }
 private:
+    SeiTap sei_tap_;
     // What each strip's VideoOut tells the radio, kept per picture.
     class Src : public VideoOut::Source {
     public:

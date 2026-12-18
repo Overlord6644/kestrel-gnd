@@ -13,6 +13,9 @@
 #include <list>
 #include <utility>
 
+#include "ui/overlay_player.hpp"
+#include <array>
+
 namespace overlay { class Encoder; }
 namespace kestrel_ui {
 // HUD > Trick Score's layout pass (view_tricks.cpp): where a thing would be drawn, and a hash of
@@ -43,7 +46,23 @@ public:
     // Microseconds update() spent capturing for it, since the last take.
     uint64_t take_overlay_us() { return std::exchange(overlay_us_, 0); }
     int edge_opacity() const { return edge_opacity_; }   // the link glow's applied opacity, of 255
+    // The playing recording's HUD from its overlay track (view_replay_overlay.cpp):
+    // drawn in GalleryPlayback while the backend says the clip has one
+    // (playback_overlay) and the HUD is on. nullptr: none.
+    void set_replay_overlay(overlay::Player* player) { replay_player_ = player; }
 private:
+    overlay::Player* replay_player_ = nullptr;
+    lv_obj_t* replay_obj_ = nullptr;
+    std::vector<overlay::Player::Shown> replay_shown_;
+    std::array<lv_image_dsc_t, 256> replay_images_{};
+    std::array<uint32_t, 256> replay_versions_{};
+    // A tinted layer (the link warning's white mask) drawn as the live View
+    // draws its rails: an A8 mask recoloured - an ARGB image recoloured comes
+    // out a unit off.
+    std::array<std::vector<uint8_t>, 256> replay_alpha_{};
+    bool replay_on_ = false;
+    void update_replay_overlay();
+    void draw_replay_overlay(lv_layer_t* layer);
     const Controller& controller_;
     const Model& model_;
     std::unique_ptr<HudSource> owned_hud_;

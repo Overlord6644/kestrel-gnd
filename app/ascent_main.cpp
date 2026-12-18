@@ -46,6 +46,7 @@
 #include "httpd/server.hpp"
 #include "httpd/settings.hpp"
 #include "app/recorded_hud.hpp"
+#include "ui_lvgl/hud_protocol.hpp"
 #include "app/overlay_recording.hpp"
 #include "app/recording_header.hpp"
 #include "dvr/settings.hpp"
@@ -57,6 +58,8 @@
 #include "hud/settings.hpp"
 #include "hal/source_decoder.hpp"
 #include "hal/artosyn/wave5_strips.hpp"
+#include "hal/artosyn/wave5_rec_encoder.hpp"
+#include "dvr/strips_recording.hpp"
 #include "hal/v4l2/vdec_v4l2.hpp"
 #include "dvr/stream_player.hpp"
 #include "ui_lvgl/view.hpp"
@@ -446,12 +449,21 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         };
         receiver.screen->set_sync_mode(saved_sync(),screen_profile.follow_ok());
         auto preview_sink=std::make_shared<PreviewSink>(thumbnails,receiver.screen);
-        auto source_decoder=std::make_shared<hal::SourceDecoder>([&] {
-            return platform::make_software_decoder(o.platform,codec,preview_sink,&stop);
-        },&stop,o.radio);
-        receiver.decoder=source_decoder;
         if(o.recordings.empty()) o.recordings=settings.get(dvr::setting::dvr_dir);
         dvr::StreamRecorder recorder(o.recordings,codec,1920,1080,60);
+        // The recording (dvr/strips_recording): the decoded pictures - whole
+        // or joined strips - coded again by this receiver's own encoder, the
+        // screen served first. Without an encoder the stream is recorded as
+        // it comes (recording_sink below).
+        auto decoded_rec=std::make_shared<dvr::StripsRecording>(preview_sink,recorder,
+            [](dvr::PictureEncoder::Output out) {
+                return std::unique_ptr<dvr::PictureEncoder>(new hal::Wave5RecEncoder("",std::move(out)));
+            });
+        dvr::SeiTap decoded_rec_sei(decoded_rec);
+        auto source_decoder=std::make_shared<hal::SourceDecoder>([&] {
+            return platform::make_software_decoder(o.platform,codec,decoded_rec,&stop);
+        },&stop,o.radio);
+        receiver.decoder=source_decoder;
         // The web server every receiver runs (httpd/server.hpp): the recordings
         // over the USB network, for the fpvOS Companion. Thumbnails are the
         // ones this box made while recording (dvr::Thumbnails, same folder);
@@ -481,9 +493,10 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             [&](const std::string& name){thumbnails.arm(name,kestrel_ui::monotonic_us());},
             [&](uint64_t pts){preview_sink->playback_floor=pts;source_decoder->restart_playback();},
             [&]{return preview_sink->decoded_pts.load();}});
-        DvrSink recording_sink(codec,recorder);
+        DvrSink recording_sink(codec,recorder,[decoded_rec]{return decoded_rec->available();});
         Ar8030Link link(radio_model, o.link, settings, codec, receiver.decoder, &stop);
         link.add_video_sink(&recording_sink);
+        link.add_video_sink(&decoded_rec_sei);
         // The unified recording (dvr/camera_track.hpp): each file's JSON
         // header - build, settings, HUD, air unit, IMU - and the FC's raw MSP
         // responses into its JSON track. Let go before link and recorder.
@@ -505,11 +518,16 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                    screen_mode.name().c_str());
         else if (hal::Wave5Strips::available(o.platform.decoder_device)) {
             const std::string device=o.platform.decoder_device;
+            // Their joined pictures recorded as the whole ones are - the air
+            // unit keeps its strips and REC changes nothing on the screen.
+            auto strips_rec=decoded_rec;
+            link.set_strips_recording([strips_rec]{return strips_rec->available();},
+                [strips_rec](int64_t pic,const uint8_t* nal,size_t len){strips_rec->sei(pic,nal,len);});
             link.set_strips(
                 // Unused: the strips' decoders are the joiner's own.
                 [](std::function<void(std::shared_ptr<DecodedUnit>)>, std::atomic<bool>*) { return std::unique_ptr<Vdec>(); },
-                [preview_sink,source_decoder,device,codec] {
-                    return std::unique_ptr<hal::StripJoiner>(new hal::Wave5Strips(codec, device, preview_sink,
+                [strips_rec,source_decoder,device,codec] {
+                    return std::unique_ptr<hal::StripJoiner>(new hal::Wave5Strips(codec, device, strips_rec,
                         {[source_decoder](bool on) { source_decoder->hold_live(on); },
                          [source_decoder] { return source_decoder->live_released(); },
                          [source_decoder] { return source_decoder->playback_wanted(); }}));
@@ -814,6 +832,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // The HUD overlay track of each FPV recording (app/overlay_recording.hpp),
         // the same as the VRX Pro's: the View's layers into the recorder's file.
         app::OverlayRecording<kestrel_ui::View> overlay_recording(recorder.inbox(), view);
+        // A played recording's HUD from its overlay track (the unified
+        // recording's; older ones replay their sidecar's below).
+        overlay::Player replay_overlay;
+        view.set_replay_overlay(&replay_overlay);
+        uint64_t replay_generation=~uint64_t(0);
+        bool replay_layers=false;   // replay_overlay holds a clip's layers
+        std::vector<std::vector<uint8_t>> replay_samples;
         model.backend.bf_available=view.betaflight_available();
         uint32_t bf_version=~uint32_t(0);
         uint32_t fc_last_frames=0;
@@ -841,7 +866,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         std::shared_ptr<const media::Thumbnail> live_tile_frozen; bool live_tile_sampling=false;
         std::string recording_listed_file;
         int previous_bind = gnd::BIND_IDLE;
-        std::string recording_error,telemetry_error,thumbnail_session,unsupported_video,held_notice;
+        std::string recording_error,thumbnail_session,unsupported_video,held_notice;
         kestrel_ui::BatteryAlarms battery_alarms;
         // How a format (which restarted us) went, said once the screen is up.
         // Not held for a disarmed flight controller as held_notice is: after
@@ -1289,10 +1314,6 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 unsupported_video=unsupported;
                 if(!unsupported.empty()) notice(("Video "+unsupported+" cannot be shown on this screen").c_str());
             }
-            if(recording.telemetry_error!=telemetry_error) {
-                telemetry_error=recording.telemetry_error;
-                if(!telemetry_error.empty()){notice(telemetry_error.c_str());beep(kestrel_ui::kBeepRecording,platform::PanelTone::Failure);}
-            }
             if(recording.error!=recording_error) {
                 recording_error=recording.error;
                 if(!recording_error.empty()) {notice(recording_error.c_str());beep(kestrel_ui::kBeepRecording,platform::PanelTone::Failure);
@@ -1382,8 +1403,18 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             model.backend.playback_dx=model.backend.playback_dy=model.backend.playback_bank=0;
             model.backend.playback_warning=0;model.backend.playback_clock.clear();
             model.backend.playback_telemetry_error=playback.telemetry_error;
+            model.backend.playback_overlay=playback.overlay;
+            if(!playback.overlay && replay_layers) {replay_overlay.reset();replay_layers=false;replay_generation=~uint64_t(0);}
             if(playback.playing && !playback.seeking && video.stamp_us>=playback.started_us && video.pts_us>=playback.present_from_us) {
                 model.backend.playback_position_us=video.pts_us;
+                if(playback.overlay) {
+                    // The overlay samples up to the picture on the screen.
+                    uint64_t generation=0;replay_samples.clear();
+                    player.take_overlay(video.pts_us,replay_samples,generation);
+                    if(generation!=replay_generation){replay_overlay.reset();replay_generation=generation;}
+                    for(auto& sample:replay_samples)replay_overlay.push(std::move(sample));
+                    replay_layers=true;
+                }
                 if(auto sample=player.telemetry_at(video.pts_us)) {
                     try {
                         if(sample->hud!=playback_hud_bytes) {

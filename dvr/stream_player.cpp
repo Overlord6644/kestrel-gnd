@@ -2,6 +2,7 @@
 #include "third_party/minimp4.h"
 #include "base/video_codec.hpp"
 #include "base/time_util.h"
+#include "dvr/rec_tracks.hpp"
 #include <cerrno>
 #include <algorithm>
 #include <cstring>
@@ -36,18 +37,27 @@ std::shared_ptr<const media::TelemetrySample> StreamPlayer::telemetry_at(uint64_
     return std::shared_ptr<const media::TelemetrySample>(before.data,&before.data->sample);
 }
 size_t StreamPlayer::telemetry_held() const {std::lock_guard<std::mutex> lock(mutex_);return telemetry_samples_.size();}
+void StreamPlayer::take_overlay(uint64_t us,std::vector<std::vector<uint8_t>>& out,uint64_t& generation) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    generation=overlay_generation_;
+    while(!overlay_samples_.empty() && overlay_samples_.front().us<=us) {
+        out.push_back(std::move(overlay_samples_.front().bytes));overlay_samples_.pop_front();
+    }
+}
 void StreamPlayer::play(const std::string& name) {
     if(!dvr_lib::safe_name(name) || !dvr_lib::ends_with(name,".mp4"))throw std::invalid_argument("Not a recording filename");
     std::lock_guard<std::mutex> lock(mutex_);
     if(state_.deleting)throw std::runtime_error("Wait for recording deletion to finish");
     ++generation_;seek_revision_=0;state_.seeking=false;paused_=false;requested_=name;state_.busy=true;state_.playing=false;
-    state_.position_us=state_.duration_us=state_.present_from_us=0;state_.error.clear();state_.telemetry_error.clear();state_.started_us=get_time_us();telemetry_samples_.clear();keyframes_us_.clear();state_.file=name;wake_.notify_one();
+    state_.position_us=state_.duration_us=state_.present_from_us=0;state_.error.clear();state_.telemetry_error.clear();state_.started_us=get_time_us();telemetry_samples_.clear();keyframes_us_.clear();state_.file=name;
+    state_.overlay=false;overlay_samples_.clear();++overlay_generation_;wake_.notify_one();
 }
 void StreamPlayer::stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     ++generation_;paused_=false;requested_.clear();state_.busy=state_.playing=state_.seeking=false;
     // The clip's HUD samples and seek index go with it (telemetry_at() finds none).
     std::deque<PresentedSample>().swap(telemetry_samples_);std::vector<uint64_t>().swap(keyframes_us_);
+    std::deque<OverlaySample>().swap(overlay_samples_);state_.overlay=false;++overlay_generation_;
     wake_.notify_one();
 }
 void StreamPlayer::pause() {
@@ -180,7 +190,39 @@ void StreamPlayer::play_file(const std::string& name,uint64_t generation) {
     }
     if(sample!=t.sample_count)throw std::runtime_error("Incomplete MP4 sample index");
     if(quit_ || generation!=generation_)return;
-    TelemetryReader telemetry(directory_+"/"+name);
+    // The unified recording's HUD: its overlay track (app/overlay_recording.hpp),
+    // its samples read as the pictures are, given to the screen by
+    // take_overlay(). A recording without one has its sidecar's (older ones).
+    struct OverlayIndex {std::vector<uint64_t> us,offset;std::vector<uint32_t> size;std::vector<bool> sync;} ov;
+    for(unsigned k=0;k<mp4.track_count;++k) {
+        const auto& o=mp4.track[k];
+        if(o.sample_entry!=FOUR_CHAR_INT('m','e','t','t') || strcmp(o.mime,rec::kOverlayMime))continue;
+        if(!o.sample_count || !o.timescale || !o.chunk_count || !o.sample_to_chunk_count || !o.chunk_offset || !o.sample_to_chunk ||
+           !o.entry_size || !o.timestamp || o.sample_to_chunk[0].first_chunk!=1 || o.timestamp_count<o.sample_count)break;
+        bool ok=true;unsigned n=0,g=0;
+        for(unsigned chunk=0;chunk<o.chunk_count && n<o.sample_count && ok;++chunk) {
+            if(g+1<o.sample_to_chunk_count && chunk+1==o.sample_to_chunk[g+1].first_chunk)++g;
+            const auto count=o.sample_to_chunk[g].samples_per_chunk;
+            if(!count){ok=false;break;}
+            uint64_t off=o.chunk_offset[chunk];
+            for(unsigned j=0;j<count && n<o.sample_count;++j,++n) {
+                const auto bytes=o.entry_size[n];
+                if(bytes>(16u<<20) || off>uint64_t(st.st_size) || bytes>uint64_t(st.st_size)-off){ok=false;break;}
+                ov.us.push_back(uint64_t(o.timestamp[n])*1000000/o.timescale);ov.offset.push_back(off);ov.size.push_back(bytes);
+                ov.sync.push_back(false);off+=bytes;
+            }
+        }
+        if(!ok || n!=o.sample_count){ov=OverlayIndex();break;}
+        if(o.has_sync && o.sync_count) {for(unsigned i=0;i<o.sync_count;++i)if(o.sync_sample[i] && o.sync_sample[i]<=n)ov.sync[o.sync_sample[i]-1]=true;}
+        else for(unsigned i=0;i<n;++i) {   // the sample's own flag
+            uint8_t head[2]{};if(ov.size[i]>=2 && pread(file.fd,head,2,ov.offset[i])==2)ov.sync[i]=head[0]==1 && (head[1]&1);
+        }
+        break;
+    }
+    const bool overlay=!ov.us.empty();
+    size_t ov_next=0;
+    {std::lock_guard<std::mutex> lock(mutex_);if(generation!=generation_)return;state_.overlay=overlay;}
+    TelemetryReader telemetry(overlay?std::string():directory_+"/"+name);
     output_.select(true);
     uint64_t started=get_time_us();
     while(!output_.ready()) {
@@ -271,6 +313,12 @@ void StreamPlayer::play_file(const std::string& name,uint64_t generation) {
                 if(generation!=generation_)return;
                 state_.started_us=get_time_us();telemetry_samples_.clear();
                 state_.present_from_us=timestamp(target_frame);
+                if(overlay) {   // from the sync sample the landing picture shows, or the one before
+                    const uint64_t at=target_frame+1<t.sample_count?timestamp(target_frame+1):~uint64_t(0);
+                    size_t k=std::lower_bound(ov.us.begin(),ov.us.end(),at)-ov.us.begin();
+                    while(k>0 && !ov.sync[k-1])--k;
+                    ov_next=k?k-1:0;overlay_samples_.clear();++overlay_generation_;
+                }
                 if(output_.pause)output_.pause(paused_);
             }
             priming=true;base_position=timestamp(i);origin=get_time_us();
@@ -316,7 +364,20 @@ void StreamPlayer::play_file(const std::string& name,uint64_t generation) {
             if(nal<=31) {type=nal;key|=hevc_irap(nal);}
             annex.insert(annex.end(),{0,0,0,1});annex.insert(annex.end(),packet.begin()+p,packet.begin()+p+len);p+=len;
         }
-        auto recorded=telemetry.at(position);
+        // The overlay samples this picture shows - those before the next one -
+        // given with its time (take_overlay: once it is on the screen).
+        const uint64_t next_position=i+1<t.sample_count?timestamp(i+1):~uint64_t(0);
+        for(;overlay && ov_next<ov.us.size() && ov.us[ov_next]<next_position;++ov_next) {
+            std::vector<uint8_t> b(ov.size[ov_next]);size_t got=0;
+            while(got<b.size()) {
+                const auto n=pread(file.fd,b.data()+got,b.size()-got,ov.offset[ov_next]+got);
+                if(n<0 && errno==EINTR)continue;
+                if(n<=0)throw std::runtime_error("Recording read failed");got+=size_t(n);
+            }
+            std::lock_guard<std::mutex> lock(mutex_);if(generation!=generation_)return;
+            overlay_samples_.push_back({position,std::move(b)});
+        }
+        auto recorded=overlay?std::shared_ptr<const media::TimedTelemetry>():telemetry.at(position);
         {std::lock_guard<std::mutex> lock(mutex_);if(generation!=generation_)return;
             state_.telemetry_error=telemetry.error();telemetry_samples_.push_back({position,std::move(recorded)});
             while(telemetry_samples_.size()>128)telemetry_samples_.pop_front();}

@@ -1,10 +1,13 @@
 #include "dvr/stream_player.hpp"
 #include "dvr/stream_recorder.hpp"
+#include "dvr/telemetry_track.hpp"
+#include "dvr/rec_tracks.hpp"
 #include "recording_fixture.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <stdexcept>
 #include <cstdio>
 #include <sys/stat.h>
@@ -13,6 +16,17 @@ void check(bool v,const char* s) {if(!v)throw std::runtime_error(s);}
 template<class F> void wait_at(F f,int line) {for(int i=0;i<2000;++i) {if(f())return;std::this_thread::sleep_for(std::chrono::milliseconds(2));}throw std::runtime_error("Player timeout at line "+std::to_string(line));}
 }
 #define wait(...) wait_at(__VA_ARGS__,__LINE__)
+namespace {
+// A recording as made before the unified one: its HUD in a .telemetry.jsonl
+// sidecar (the recorder writes none now; the player still plays theirs). One
+// sample a picture at its MP4 time, 1500 ticks of 90 kHz a picture.
+void old_sidecar(const std::string& video,unsigned pictures,const std::function<std::shared_ptr<media::TelemetrySample>(unsigned)>& at) {
+    dvr::TelemetryWriter w;w.begin(video);
+    for(unsigned k=0;k<pictures;++k){w.append(uint64_t(k)*1500*1000000/90000,at(k));if(k%64==63)w.drain();}   // its queue holds 128
+    w.finish();w.drain();
+    check(w.error().empty(),"Old-style sidecar written");
+}
+}
 int main() {
  try {
     char path[]="stream-player-test-XXXXXX";check(mkdtemp(path),"Create test folder");
@@ -26,6 +40,7 @@ int main() {
         for(size_t i=0;i<recording_frames.size();++i)recorder.feed(std::make_shared<std::vector<uint8_t>>(recording_frames[i]),1000000+i*16667);
         wait([&]{return recorder.state().frames==8;});name=std::filesystem::path(recorder.state().file).filename();
         recorder.stop();wait([&]{return !recorder.state().recording && !recorder.state().finishing;});
+        old_sidecar(std::string(path)+"/"+name,8,[&](unsigned){return sample;});
     }
     std::atomic<bool> selected{false},failed{false};std::atomic<int> pictures{0},parameters{0};
     std::vector<uint64_t> timestamps;std::mutex mutex;dvr::StreamPlayer* active=nullptr;
@@ -107,6 +122,7 @@ int main() {
         }
         const auto seek_name=std::filesystem::path(recorder.state().file).filename().string();
         recorder.stop();wait([&]{return !recorder.state().recording && !recorder.state().finishing;});
+        old_sidecar(std::string(path)+"/"+seek_name,960,[](unsigned k){auto t=std::make_shared<media::TelemetrySample>();t->values["group"]=k/8;return t;});
         std::atomic<uint64_t> floor{0},visible{0},decoded{0};std::atomic<unsigned> resets{0};
         std::atomic<bool> first{false},selected{false};
         dvr::StreamPlayer* seeking=nullptr;
@@ -180,6 +196,7 @@ int main() {
         }
         const auto long_name=std::filesystem::path(recorder.state().file).filename().string();
         recorder.stop();wait([&]{return !recorder.state().recording && !recorder.state().finishing;});
+        old_sidecar(std::string(path)+"/"+long_name,900,[](unsigned k){auto t=std::make_shared<media::TelemetrySample>();t->values["group"]=k/30;return t;});
         std::atomic<bool> selected{false},expect_key{true};
         std::atomic<uint64_t> floor{0},visible{0},decoded{0};
         std::atomic<unsigned> resets{0},pictures{0};
@@ -223,6 +240,46 @@ int main() {
         check(visible==0 && player.state().error.empty(),"Reversing a pending jump restores the previous keyframe");
         player.seek_relative(5,0);player.stop();
         wait([&]{return !selected;});check(!player.state().seeking,"Stop cancels keyframe jump");
+    }
+    {
+        // The unified recording's HUD: its overlay track, given with the
+        // pictures that show it, again from a sync sample after a seek.
+        dvr::StreamRecorder recorder(path,VideoCodec::H265,64,64,60);
+        const int track=recorder.inbox().add_track("mett",dvr::rec::kOverlayMime,"fpvOS overlay");
+        recorder.set_parameter_sets(recording_ps);recorder.toggle();wait([&]{return recorder.is_recording();});
+        for(unsigned group=0;group<120;++group) {
+            for(unsigned j=0;j<8;++j) {
+                recorder.feed(std::make_shared<std::vector<uint8_t>>(recording_frames[j]),1000000+(group*8+j)*16667);
+                // version 1, sync every fourth, no records, the group (a marker for the test)
+                // (the inbox takes samples once the file is open, as the overlay encoder starts then)
+                if(j==0 && group==0)wait([&]{return recorder.inbox().recording();});
+                if(j==0)recorder.inbox().put_sample(track,{1,uint8_t(group%4==0),0,0,uint8_t(group)},dvr::rec_now_us(),0,group%4==0);
+            }
+            wait([&]{return recorder.state().frames==(group+1)*8;});
+        }
+        const auto ov_name=std::filesystem::path(recorder.state().file).filename().string();
+        recorder.stop();wait([&]{return !recorder.state().recording && !recorder.state().finishing;});
+        check(!std::filesystem::exists(std::string(path)+"/"+ov_name+".telemetry.jsonl"),"No sidecar beside a unified recording");
+        std::atomic<bool> selected{false};std::atomic<uint64_t> decoded{0};
+        dvr::StreamPlayer player(path,{
+            [&](bool on){selected=on;},[&]{return selected.load();},[]{return false;},
+            [&](const std::vector<uint8_t>&,uint64_t pts,uint8_t nal,bool){if(nal<32)decoded=pts+1;},
+            {},{},[&](uint64_t){decoded=0;},[&]{return decoded.load();}},64,64);
+        player.play(ov_name);wait([&]{return player.state().playing;});player.pause();
+        wait([&]{return decoded>0;});
+        check(player.state().overlay,"A unified recording plays its overlay track");
+        std::vector<std::vector<uint8_t>> got;uint64_t gen0=0,gen=0;
+        player.take_overlay(0,got,gen0);
+        check(got.size()==1 && got[0].size()==5 && got[0][4]==0 && (got[0][1]&1),"The first picture shows the first, sync, sample");
+        player.seek_relative(5,0);wait([&]{return !player.state().seeking && player.state().position_us>=4900000;});
+        const uint64_t at=player.state().position_us;
+        got.clear();player.take_overlay(at,got,gen);
+        check(gen!=gen0,"A seek starts the overlay again");
+        const unsigned landing=unsigned((at*60+500000)/1000000/8);   // the picture's group (its time rounded to a picture)
+        check(!got.empty() && (got[0][1]&1) && got[0][4]%4==0 && got[0][4]<=landing && got.back()[4]==landing,
+              "From the sync sample at or before the landing picture, up to the landing picture's");
+        player.stop();wait([&]{return !selected;});
+        check(!player.state().overlay,"Stopped: no overlay");
     }
     puts("PASS: MP4 playback, pacing, pause/resume, cancel, invalid files, decoder errors and recovery");return 0;
  } catch(const std::exception& e) {fprintf(stderr,"FAIL: %s\n",e.what());return 1;}

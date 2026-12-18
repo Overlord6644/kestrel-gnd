@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
         InlineHud hud(w, h, argv[1]);
         View view(controller, w, h, argv[1], &hud);
         Collect sink;
-        sink.keep = !fixture.empty();
+        sink.keep = true;   // the replay check below plays the samples back
         overlay::Encoder encoder(sink, options);
         std::vector<std::pair<uint64_t, overlay::Stats>> marks;
         std::vector<std::pair<uint64_t, uint64_t>> capture;   // t, capture us
@@ -477,6 +477,61 @@ int main(int argc, char** argv) {
                 std::ofstream raw(std::string(dump) + "/layer" + std::to_string(id) + "-" + std::to_string(l.w) + "x" + std::to_string(l.h) + ".raw", std::ios::binary);
                 raw.write(reinterpret_cast<const char*>(l.pixels.data()), std::streamsize(l.pixels.size() * 4));
             }
+        }
+        // Played back (ui_lvgl/view_replay_overlay.cpp): the samples through
+        // overlay::Player, its layers drawn by the View in GalleryPlayback,
+        // against the reference decoder's composition, every frame.
+        {
+            view.set_overlay(nullptr);
+            overlay::Player player;
+            overlay::Decoder ref;
+            view.set_replay_overlay(&player);
+            model.scene = SceneMode::GalleryPlayback;
+            model.playback_hud_enabled = true; model.playback_controls_visible = false;
+            model.backend.playback_overlay = true; model.backend.playback_hud.reset();
+            model.backend.media.playing = true; model.backend.playback_busy = true;
+            model.backend.serial.stamp_us = 0;
+            size_t next = 0, frames = 0;
+            Compare replay;
+            bool shot = false;
+            for (uint64_t t = 0; next < sink.index.size() || t <= sink.index.back().t + 50000; t += 16667) {
+                while (next < sink.index.size() && sink.index[next].t <= t) {
+                    const auto& e = sink.index[next++];
+                    std::vector<uint8_t> b(sink.bytes.begin() + long(e.offset), sink.bytes.begin() + long(e.offset + e.size));
+                    check(ref.apply(b.data(), b.size()), "reference: " + ref.error());
+                    player.push(std::move(b));
+                }
+                player.drain();
+                now += 16667;
+                model.backend.playback_position_us = t;
+                controller.tick(now);
+                view.update(now);
+                lv_tick_inc(16);
+                lv_refr_now(display.lv_display());
+                ref.compose(composed.data(), w, h);
+                const auto c = compare(display.pixels(), composed, w, h);
+                replay.differ += c.differ; replay.faint += c.faint; replay.worst = std::max(replay.worst, c.worst);
+                if (c.beyond && !replay.beyond) { replay.x = c.x; replay.y = c.y; replay.screen = c.screen; replay.track = c.track; }
+                replay.beyond += c.beyond;
+                if (c.beyond && !shot) {
+                    shot = true;
+                    if (const char* dir = std::getenv("OVERLAY_DEBUG")) {
+                        std::filesystem::create_directories(dir);
+                        write_png(std::string(dir) + "/replay-screen.png", display.pixels(), w, h);
+                        write_png(std::string(dir) + "/replay-track.png", composed, w, h);
+                    }
+                }
+                ++frames;
+            }
+            check(player.error().empty(), "player: " + player.error());
+            std::printf("  replay (View from overlay::Player) %zu frames: %zu px differ (worst %d): %zu visible, %zu both alpha <= 2",
+                        frames, replay.differ, replay.worst, replay.beyond, replay.faint);
+            if (replay.beyond) std::printf(" - first at %d,%d screen %08x track %08x", replay.x, replay.y, replay.screen, replay.track);
+            std::printf("\n");
+            ok &= replay.beyond == 0;
+            view.set_replay_overlay(nullptr);
+            model.backend.playback_overlay = false;
+            model.scene = SceneMode::Live;
         }
         check(max_warning == 2, "the scripted red warning did not happen");
         check(ok, "the overlay track's composition differs from the screen");

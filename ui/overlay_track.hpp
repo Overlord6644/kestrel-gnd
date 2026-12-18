@@ -183,19 +183,39 @@ struct Layer {
     uint8_t z = 0, blend = 0;
     int x = 0, y = 0, w = 0, h = 0, dx = 0, dy = 0;
     uint8_t opa = 255, r = 255, g = 255, b = 255;
-    std::vector<uint32_t> pixels;
+    std::vector<uint32_t> pixels;   // w x h; empty: transparent (a lazy decoder's, until drawn on)
+    uint32_t version = 0;           // changes whenever the pixels do (never 0 once defined)
+    // The pixels changed since clear_damage(), a box in layer coordinates
+    // (x0 >= x1: none) - a player's repaint.
+    int dx0 = 0, dy0 = 0, dx1 = 0, dy1 = 0;
 };
 class Decoder {
 public:
+    // lazy: a layer's pixels are allocated only once something not
+    // transparent is drawn on it (a player's memory: an empty full-screen
+    // layer, as the Betaflight OSD's off, costs nothing).
+    explicit Decoder(bool lazy = false) : lazy_(lazy) {}
     // false: malformed (error() says why); the layers are then as far as it went.
     bool apply(const uint8_t* bytes, size_t size);
+    // Every layer gone (a player's seek).
+    void reset();
     // Clears out (width x height, ARGB8888) and draws every visible layer.
     void compose(uint32_t* out, int width, int height) const;
     const std::array<Layer, 256>& layers() const { return layers_; }
     const std::string& error() const { return error_; }
+    // The pixel buffers layers let go of (redefined, dropped, reset), for a
+    // reader that may still be drawing from them to free later; a decoder
+    // with keep_retired false (the default) frees them at once.
+    void keep_retired(bool keep) { keep_ = keep; }
+    std::vector<std::vector<uint32_t>> take_retired() { return std::move(retired_); }
+    void clear_damage() { for (auto& l : layers_) l.dx0 = l.dy0 = l.dx1 = l.dy1 = 0; }
 private:
+    void retire(Layer& l);
     std::array<Layer, 256> layers_{};
     std::string error_;
+    bool lazy_ = false, keep_ = false;
+    uint32_t serial_ = 0;
+    std::vector<std::vector<uint32_t>> retired_;
 };
 // One pixel of LVGL's straight-alpha "over" (ui_lvgl/argb_blend.c's mix).
 uint32_t over(uint32_t f, uint32_t b);

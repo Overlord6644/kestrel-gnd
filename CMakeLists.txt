@@ -370,6 +370,7 @@ if(KESTREL_TESTS)
     kestrel_test(dvr_split_test dvr base)
     kestrel_test(rec_unified_test dvr base)   # the unified recording: GPMF + JSON tracks, recovery
     kestrel_test(overlay_recording_test dvr ui base)   # the overlay track's encoder follows REC, both receivers
+    kestrel_test(strips_recording_test dvr base)   # STREAM recordings from the joined strips: the screen first, no air switch
     kestrel_test(recording_number_test dvr ui)   # recordings made with no clock keep their order   # a new file when the stream's parameter sets change (fpvOS#35)
     kestrel_test(model_test radio)
     kestrel_test(mode_pick_test)

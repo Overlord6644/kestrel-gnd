@@ -203,6 +203,7 @@ struct BackendState : ReceiverState {
     uint64_t playback_position_us=0,playback_duration_us=0;
     std::string playback_error,playback_telemetry_error;
     std::shared_ptr<const HudData> playback_hud;
+    bool playback_overlay=false;   // the playing clip's HUD is its overlay track (the View draws it)
     std::array<uint16_t,53*20> playback_grid{};
     bool playback_osd_fresh=false;
     float playback_dx=0,playback_dy=0,playback_bank=0;

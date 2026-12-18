@@ -76,6 +76,14 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
             strip_joiner_ = std::move(join);
         }
         bool strips_supported() const { return strip_decoder_ && strip_joiner_; }
+        // A STREAM recording made from the joined strips (dvr/strips_recording):
+        // while available() says it can be, REC asks the air unit for nothing
+        // and the picture goes on as it was. sei: the strips' suffix SEI (the
+        // IMU samples), for it. Before it runs.
+        void set_strips_recording(std::function<bool()> available, radio::StripVideo::SeiTap sei) {
+            strips_rec_ok_ = std::move(available);
+            strip_sei_ = std::move(sei);
+        }
         void apply(const radio::Command& c) override;
         radio::State held() const override;
 
@@ -117,9 +125,12 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         std::function<std::unique_ptr<hal::StripJoiner>()> strip_joiner_;
         std::unique_ptr<radio::StripVideo> strips_;
         bool vstrip_ = false;                 // the header says its slice is a strip
-        // A STREAM recording runs: the sinks get whole pictures only, so the
-        // air unit is asked for those meanwhile (strips_wanted).
-        std::atomic<bool> rec_stream_{false};
+        // A STREAM recording runs (rec_stream_): the sinks get whole pictures
+        // only, so - unless it is made from the joined strips (strips_rec_ok_)
+        // - the air unit is asked for those meanwhile (rec_whole_, strips_wanted).
+        std::atomic<bool> rec_stream_{false}, rec_whole_{false};
+        std::function<bool()> strips_rec_ok_;
+        radio::StripVideo::SeiTap strip_sei_;
         void check_rec_stream();
         void drop_pictures() { video_.drop_picture(); if (strips_) strips_->drop_picture(); }
         void vhdr_strip_seen(bool strip);   // the header's strip bit (a change drops the other way's picture)
@@ -243,7 +254,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         std::string air_run_;
         int strips_wanted() const {
             const int s = strips.load(), m = air_strips_max_.load();
-            return !strips_supported() || s < 2 || m < 2 || rec_stream_ ? 1 : std::min(s, m);
+            return !strips_supported() || s < 2 || m < 2 || rec_whole_ ? 1 : std::min(s, m);
         }
         std::atomic<bool> air_logs;   // hud_debug: the air unit's flight logs, sent at link-up
         bool stream_decode;   // KESTREL_STREAM_DECODE / stream_decode: 0 (default on)

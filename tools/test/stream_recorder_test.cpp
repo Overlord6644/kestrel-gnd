@@ -141,10 +141,8 @@ int main(int argc,char** argv) {
         check(b.samples==mode2_frames.size() && b.width==64 && b.height==32,"The second file has the new mode's pictures and size");
         check(b.sets==mode2_ps,"The second file has the new mode's VPS/SPS/PPS, once each");
         check(b.first==mode2_frames[0],"The second file starts on the new mode's keyframe");
-        for(const auto& f:{first,during.file}) {
-            dvr::TelemetryReader t(f);const auto s=t.at(0);
-            check(s && s->us==0 && s->sample.values.at("battery_v")==15.2,"Each file's telemetry starts with its first picture");
-        }
+        for(const auto& f:{first,during.file})
+            check(!std::filesystem::exists(f+".telemetry.jsonl"),"No sidecar: the readings are each file's JSON track");
         files.push_back(first);files.push_back(during.file);
     }
     // New sets before the recording's first picture (it started on the mode
@@ -258,10 +256,7 @@ int main(int argc,char** argv) {
         MP4D_close(&m);fclose(f);
     }
     if(argc>1) std::filesystem::copy_file(files.front(),argv[1],std::filesystem::copy_options::overwrite_existing);
-    {
-        dvr::TelemetryReader telemetry(files.front());const auto first=telemetry.at(0);
-        check(first && first->us==0 && first->sample.values.at("battery_v")==16.4,"Telemetry starts at first MP4 sample, independent of source clock");
-    }
+    check(!std::filesystem::exists(files.front()+".telemetry.jsonl"),"No sidecar written");
     // The card stops taking a recording part way (here a file size limit,
     // EFBIG): the muxer cannot make the file plain, so the recorder
     // finalizes what reached the card - the clip plays now, not only after

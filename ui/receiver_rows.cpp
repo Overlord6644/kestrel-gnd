@@ -50,9 +50,9 @@ void dvr_source_control(BackendState& b, bool screen_source, bool screen) {
     static const char* const kFpv = "Records the FPV stream as the air unit sends it: full quality, no HUD.\n"
                                     "No impact on the FPV feed's latency.";
     ReceiverControl& c = fresh(b, "dvr_source");
-    if (!screen_source) {
+    if (!screen_source) {   // a reading, not a choice: no help
         c.text = "FPV";
-        c.help = kFpv;
+        c.help.clear();
         return;
     }
     c.value = screen ? 1 : 0;

@@ -1,6 +1,5 @@
 #pragma once
 #include "ui/controller.hpp"
-#include "ui_lvgl/hud_protocol.hpp"
 #include "system/recorded_telemetry.hpp"
 #include "motion/imu_stream.hpp"
 #include "ui/recorded_readings.hpp"
@@ -10,11 +9,10 @@ inline std::shared_ptr<const media::TelemetrySample> record_hud(const kestrel_ui
     auto s=std::make_shared<media::TelemetrySample>();auto& v=s->values;auto& text=s->text;
     const auto& b=m.backend;
     kestrel_ui::record_readings(b,now,*s);   // flight.*, vrx.*, link.*, video.*, fc/vtx text: both receivers'
-    // The AR9311's own: its HUD's motion, the link warning, the BF OSD canvas
-    // (the playback HUD's, from the sidecar: TODO(overlay track) - its pixels
-    // replace these).
+    // The AR9311's own readings: its HUD's motion and the link warning, as
+    // numbers (the HUD itself is the overlay track's pixels).
     v["motion.dx"]=b.hud_dx;v["motion.dy"]=b.hud_dy;v["motion.bank_rad"]=b.hud_bank;v["motion.reactivity"]=m.dynamic;
-    v["link.warning"]=controller.link_warning();s->grid=b.bf_grid;
+    v["link.warning"]=controller.link_warning();
     text["clock"]=m.clock_text(std::time(nullptr),now);
     auto& imu=motion::ImuStream::get();double rate[3]{};const bool rates=imu.recent_rate_dps(20000,rate);
     v["imu.rate_valid"]=rates;
@@ -22,7 +20,7 @@ inline std::shared_ptr<const media::TelemetrySample> record_hud(const kestrel_ui
     const auto status=imu.status();motion::Quat q;
     const bool orientation=status.live && imu.orientation_at(status.newest_us,&q);v["imu.orientation_valid"]=orientation;
     if(orientation){v["imu.qw"]=q.w;v["imu.qx"]=q.x;v["imu.qy"]=q.y;v["imu.qz"]=q.z;}
-    s->hud=kestrel_ui::hud_ipc::encode(controller.hud_data(now,true));return s;
+    return s;
 }
 inline double reading(const media::TelemetrySample& s,const char* key,double fallback=0) {
     const auto i=s.values.find(key);return i==s.values.end()?fallback:i->second;

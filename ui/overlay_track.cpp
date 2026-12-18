@@ -272,10 +272,13 @@ bool Decoder::apply(const uint8_t* bytes, size_t size) {
         switch (op) {
         case Define: {
             if (!need(10)) return false;
+            retire(l);
             l = Layer();
             l.defined = true; l.z = u8(); l.blend = u8();
             l.w = u16(); l.h = u16(); l.x = u16(); l.y = u16();
-            l.pixels.assign(size_t(l.w) * l.h, 0);
+            if (!lazy_) l.pixels.assign(size_t(l.w) * l.h, 0);
+            l.version = ++serial_ ? serial_ : ++serial_;
+            l.dx0 = 0; l.dy0 = 0; l.dx1 = l.w; l.dy1 = l.h;
             defined[id] = true;
             break;
         }
@@ -287,18 +290,36 @@ bool Decoder::apply(const uint8_t* bytes, size_t size) {
                 const int x = u16(), y = u16(), w = u16(), h = u16();
                 const uint32_t len = u32();
                 if (!need(len)) return false;
-                std::vector<uint32_t> px(size_t(w) * h);
-                uLongf out = uLongf(px.size() * 4);
-                if (uncompress(reinterpret_cast<Bytef*>(px.data()), &out, bytes + at, len) != Z_OK || out != px.size() * 4) {
-                    error_ = "bad image data"; return false;
+                if (!l.defined) { error_ = "image of an undefined layer"; return false; }
+                const size_t n_px = size_t(w) * h;
+                uLongf out = uLongf(n_px * 4);
+                if (!l.pixels.empty() && x == 0 && w == l.w && y + h <= l.h) {
+                    // Whole rows: straight into the layer (no copy of a full-screen image).
+                    if (uncompress(reinterpret_cast<Bytef*>(&l.pixels[size_t(y) * l.w]), &out, bytes + at, len) != Z_OK || out != n_px * 4) {
+                        error_ = "bad image data"; return false;
+                    }
+                } else {
+                    std::vector<uint32_t> px(n_px);
+                    if (uncompress(reinterpret_cast<Bytef*>(px.data()), &out, bytes + at, len) != Z_OK || out != n_px * 4) {
+                        error_ = "bad image data"; return false;
+                    }
+                    if (l.pixels.empty()) {
+                        bool blank = true;
+                        for (uint32_t p : px) if (p >> 24) { blank = false; break; }
+                        if (blank) { at += len; continue; }   // still transparent
+                        l.pixels.assign(size_t(l.w) * l.h, 0);
+                    }
+                    for (int row = 0; row < h; ++row) {
+                        if (y + row >= l.h) break;
+                        const int cols = std::min(w, l.w - x);
+                        if (cols > 0) std::memcpy(&l.pixels[size_t(y + row) * l.w + x], &px[size_t(row) * w], size_t(cols) * 4);
+                    }
                 }
                 at += len;
-                if (!l.defined) { error_ = "image of an undefined layer"; return false; }
-                for (int row = 0; row < h; ++row) {
-                    if (y + row >= l.h) break;
-                    const int cols = std::min(w, l.w - x);
-                    if (cols > 0) std::memcpy(&l.pixels[size_t(y + row) * l.w + x], &px[size_t(row) * w], size_t(cols) * 4);
-                }
+                l.version = ++serial_ ? serial_ : ++serial_;
+                const int x1 = std::min(l.w, x + w), y1 = std::min(l.h, y + h);
+                if (l.dx0 >= l.dx1) { l.dx0 = x; l.dy0 = y; l.dx1 = x1; l.dy1 = y1; }
+                else { l.dx0 = std::min(l.dx0, x); l.dy0 = std::min(l.dy0, y); l.dx1 = std::max(l.dx1, x1); l.dy1 = std::max(l.dy1, y1); }
             }
             break;
         }
@@ -319,13 +340,21 @@ bool Decoder::apply(const uint8_t* bytes, size_t size) {
             return false;
         }
     }
-    if (sync) for (size_t id = 0; id < 256; ++id) if (!defined[id]) layers_[id] = Layer();
+    if (sync) for (size_t id = 0; id < 256; ++id) if (!defined[id] && layers_[id].defined) { retire(layers_[id]); layers_[id] = Layer(); }
     return true;
+}
+void Decoder::retire(Layer& l) {
+    if (keep_ && !l.pixels.empty()) retired_.push_back(std::move(l.pixels));
+    l.pixels = {};
+}
+void Decoder::reset() {
+    for (auto& l : layers_) if (l.defined) { retire(l); l = Layer(); }
+    error_.clear();
 }
 void Decoder::compose(uint32_t* out, int width, int height) const {
     std::fill(out, out + size_t(width) * height, 0u);
     std::vector<int> order;
-    for (int id = 0; id < 256; ++id) if (layers_[id].defined && layers_[id].visible && layers_[id].opa > 2) order.push_back(id);
+    for (int id = 0; id < 256; ++id) if (layers_[id].defined && layers_[id].visible && layers_[id].opa > 2 && !layers_[id].pixels.empty()) order.push_back(id);
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return layers_[a].z < layers_[b].z; });
     for (int id : order) {
         const auto& l = layers_[id];

@@ -1,0 +1,209 @@
+// dvr/strips_recording.hpp: a STREAM recording made from the joined strips.
+// The screen has each picture before the encoder is offered it; the encoder
+// is offered pictures only while recording, and only takes them when idle;
+// its pictures reach the recording from its first keyframe on, the parameter
+// sets first (again at each new recording), with the air unit's IMU SEI of
+// the same picture after them; a new recording starts the encoder anew.
+#include "dvr/strips_recording.hpp"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+int failures = 0;
+void check(bool ok, const char* what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) failures++;
+}
+
+struct Screen : hal::FrameSink {
+    std::vector<int64_t> shown;
+    int flushes = 0;
+    void queue_frame(std::shared_ptr<DecodedUnit> du) override { shown.push_back((int64_t)du->pts); }
+    void request_flush() override { flushes++; }
+};
+
+struct Target : RecordingTarget {
+    bool rec = false;
+    uint64_t sess = 0;
+    std::vector<std::vector<std::vector<uint8_t>>> ps;
+    std::vector<std::vector<uint8_t>> fed;
+    std::vector<uint64_t> fed_us;
+    bool is_recording() const override { return rec; }
+    uint64_t session() const override { return sess; }
+    void set_parameter_sets(const std::vector<std::vector<uint8_t>>& p) override { ps.push_back(p); }
+    void feed(std::shared_ptr<std::vector<uint8_t>> d, uint64_t us) override { fed.push_back(*d); fed_us.push_back(us); }
+    void feed(const bus::PictureRef&, uint64_t) override {}
+};
+
+struct FakeEncoder : dvr::PictureEncoder {
+    Output out;
+    Screen* screen = nullptr;
+    bool busy = false, failed_ = false;
+    int closes = 0, releases = 0;
+    std::vector<int64_t> offered;
+    size_t shown_at_offer = 0;
+    bool offer(const std::shared_ptr<DecodedUnit>& du, uint64_t, int) override {
+        if (busy || failed_) return false;
+        offered.push_back((int64_t)du->pts);
+        shown_at_offer = screen ? screen->shown.size() : 0;
+        return true;
+    }
+    void new_stream() override { closes++; }
+    void release() override { releases++; }
+    bool failed() const override { return failed_; }
+    // The encoder's output for picture pic.
+    void emit(int64_t pic, bool key, uint64_t us) {
+        Coded c;
+        c.au = std::make_shared<std::vector<uint8_t>>();
+        auto nal = [&](int type, uint8_t body) {
+            const uint8_t h[6] = {0, 0, 0, 1, (uint8_t)(type << 1), 1};
+            c.au->insert(c.au->end(), h, h + 6);
+            c.au->push_back(body);
+        };
+        if (key) { nal(32, 0xa0); nal(33, 0xa1); nal(34, 0xa2); nal(19, 0xb0); }
+        else nal(1, 0xb1);
+        c.us = us;
+        c.pic = pic;
+        c.key = key;
+        out(std::move(c));
+    }
+};
+
+std::shared_ptr<DecodedUnit> picture(int64_t pic, uint64_t us) {
+    auto du = std::make_shared<DecodedUnit>();
+    du->pts = (uint64_t)pic;
+    du->recv_ts = us;
+    du->has_prime_fd = true;
+    du->prime_fd = 3;
+    return du;
+}
+
+bool contains(const std::vector<uint8_t>& v, const std::vector<uint8_t>& part) {
+    if (part.size() > v.size()) return false;
+    for (size_t i = 0; i + part.size() <= v.size(); i++)
+        if (std::equal(part.begin(), part.end(), v.begin() + (long)i)) return true;
+    return false;
+}
+}  // namespace
+
+int main() {
+    auto screen = std::make_shared<Screen>();
+    Target target;
+    FakeEncoder* enc = nullptr;
+    dvr::StripsRecording rec(screen, target, [&](dvr::PictureEncoder::Output out) {
+        auto e = std::unique_ptr<FakeEncoder>(new FakeEncoder);
+        e->out = std::move(out);
+        e->screen = screen.get();
+        enc = e.get();
+        return std::unique_ptr<dvr::PictureEncoder>(std::move(e));
+    });
+    check(rec.available(), "an encoder that has not failed: recordings made from the strips");
+
+    // Not recording: the screen alone.
+    uint64_t us = 1000000;
+    for (int64_t p = 0; p < 5; p++, us += 16667) rec.queue_frame(picture(p, us));
+    check(screen->shown.size() == 5, "every picture on the screen");
+    check(enc->offered.empty(), "not recording: nothing offered to the encoder");
+
+    // REC: offered, after the screen has it.
+    target.rec = true;
+    target.sess = 1;
+    rec.queue_frame(picture(5, us));
+    us += 16667;
+    check(enc->offered.size() == 1 && enc->offered[0] == 5, "recording: the picture offered");
+    check(enc->shown_at_offer == 6, "the screen had it before the encoder was offered it");
+    // Busy: left out, the screen unaffected.
+    enc->busy = true;
+    rec.queue_frame(picture(6, us));
+    us += 16667;
+    check(screen->shown.size() == 7 && enc->offered.size() == 1, "a busy encoder: left out, still on the screen");
+    check(rec.skipped() == 1, "and counted");
+    enc->busy = false;
+
+    // Its output: nothing before a keyframe; sets first; the SEI joined.
+    enc->emit(4, false, 1);
+    check(target.fed.empty() && target.ps.empty(), "no picture before its first keyframe");
+    const uint8_t sei_nal[] = {0x50, 0x01, 0x05, 0x10, 'k', 'a'};
+    rec.sei(5, sei_nal, sizeof(sei_nal));
+    enc->emit(5, true, 2000000);
+    check(target.ps.size() == 1 && target.ps[0].size() == 3, "the keyframe's VPS, SPS, PPS to the recording");
+    check(target.ps.size() == 1 && target.ps[0][1] == std::vector<uint8_t>({0, 0, 0, 1, 33 << 1, 1, 0xa1}),
+          "each set whole, with its start code");
+    check(target.fed.size() == 1 && target.fed_us[0] == 2000000, "the keyframe fed, timed by when it came");
+    const std::vector<uint8_t> sei_annexb = {0, 0, 0, 1, 0x50, 0x01, 0x05, 0x10, 'k', 'a'};
+    check(target.fed.size() == 1 && contains(target.fed[0], sei_annexb), "its IMU SEI after it");
+    enc->emit(7, false, 2016667);
+    check(target.fed.size() == 2 && !contains(target.fed[1], sei_annexb), "the next picture, no SEI not its own");
+    check(target.ps.size() == 1, "the same sets not sent again");
+
+    // REC off: the encoder closed; output after that not recorded.
+    target.rec = false;
+    rec.queue_frame(picture(8, us));
+    us += 16667;
+    check(enc->closes == 1, "REC off: the encoder closed");
+    enc->emit(8, false, 3);
+    check(target.fed.size() == 2, "nothing recorded after REC off");
+    rec.queue_frame(picture(9, us));
+    us += 16667;
+    check(enc->closes == 1, "closed once");
+
+    // A new recording: the sets again at its first keyframe.
+    target.rec = true;
+    target.sess = 2;
+    rec.queue_frame(picture(10, us));
+    us += 16667;
+    enc->emit(10, true, 4);
+    check(target.ps.size() == 2, "a new recording: the sets again at its first keyframe");
+    check(target.fed.size() == 3, "and its keyframe fed");
+    // A new session while open: the encoder starts anew (a keyframe).
+    target.sess = 3;
+    rec.queue_frame(picture(11, us));
+    us += 16667;
+    check(enc->closes == 2, "another recording while the encoder was open: closed, opened again");
+    enc->emit(11, false, 5);
+    check(target.fed.size() == 3, "its pictures before its own keyframe left out");
+
+    // The joiner freeing its buffers: the encoder lets go first.
+    rec.request_flush();
+    check(enc->releases == 1 && screen->flushes == 1, "a flush: the encoder lets go, then the screen");
+
+    // Whole pictures (the decoder's): their IMU SEI come by the air unit's
+    // capture stamp (SeiTap on the radio's video), not a picture number.
+    {
+        auto whole = [&](int64_t pic, uint64_t air_cap) {
+            auto du = picture(pic, us);
+            du->slices = std::make_shared<SliceTimes>();
+            du->slices->air_cap_us = air_cap;
+            us += 16667;
+            return du;
+        };
+        target.sess = 4;
+        enc->busy = false;
+        rec.queue_frame(whole(20, 900000));
+        enc->emit(20, true, 6);
+        const size_t before = target.fed.size();
+        rec.queue_frame(whole(21, 916667));
+        dvr::SeiTap tap(std::shared_ptr<dvr::StripsRecording>(std::shared_ptr<void>(), &rec));
+        const uint8_t imu[] = {0x50, 0x01, 0x05, 0x10, 'w', 'h'};
+        tap.on_suffix_sei(imu, sizeof(imu), 916667);
+        tap.on_suffix_sei(imu, sizeof(imu), 933334);   // a later picture's: not this one's
+        check(!tap.wants_pictures(), "the SEI tap has the radio build no pictures for it");
+        enc->emit(21, false, 7);
+        const std::vector<uint8_t> imu_annexb = {0, 0, 0, 1, 0x50, 0x01, 0x05, 0x10, 'w', 'h'};
+        check(target.fed.size() == before + 1 && contains(target.fed.back(), imu_annexb),
+              "a whole picture: its IMU SEI found by its capture stamp, after it");
+        check(target.fed.back().size() == 7 + imu_annexb.size(), "only its own SEI, once");
+        rec.queue_frame(whole(22, 950000));
+        enc->emit(22, false, 8);
+        check(!contains(target.fed.back(), imu_annexb), "a picture with no SEI of its own gets none");
+    }
+
+    // A failed encoder: recordings switch the air unit again.
+    enc->failed_ = true;
+    check(!rec.available(), "a failed encoder: not available");
+
+    printf("%s\n", failures ? "FAILED" : "all passed");
+    return failures ? 1 : 0;
+}

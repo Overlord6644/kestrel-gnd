@@ -163,6 +163,14 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_set_size(bf_object_,w,h);lv_obj_remove_flag(bf_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(bf_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_move_to_index(bf_object_,1);
+    // A played recording's HUD (its overlay track): where the live HUD and the
+    // Betaflight OSD are, which play no recording's.
+    replay_obj_=lv_obj_create(screen_);lv_obj_remove_style_all(replay_obj_);
+    lv_obj_set_size(replay_obj_,w,h);lv_obj_remove_flag(replay_obj_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(replay_obj_,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(replay_obj_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    lv_obj_add_flag(replay_obj_,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_to_index(replay_obj_,2);
     // The freestyle tricks: over the HUD and the menu (hidden while it is open), under the gallery.
     tricks_obj_=lv_obj_create(screen_);lv_obj_remove_style_all(tricks_obj_);
     lv_obj_set_size(tricks_obj_,w,h);lv_obj_remove_flag(tricks_obj_,LV_OBJ_FLAG_SCROLLABLE);
@@ -446,6 +454,7 @@ void View::draw_event(lv_event_t* e) {
         else if (self->overlay_drawing_ == 2) self->draw_clock(layer);
     }
     else if (target == self->prompt_object_) self->draw_prompt(layer);
+    else if(target==self->replay_obj_) self->draw_replay_overlay(layer);
     else if(target==self->bf_object_) self->bf_.draw(layer);
     else if(target==self->gallery_) self->draw_gallery(layer);
     else if(target==self->tricks_obj_) self->draw_tricks(layer);
@@ -932,7 +941,7 @@ void View::draw_gallery(lv_layer_t* layer) {
         label(state,32*u,42*uw,26,theme.accent);
         label(model_.backend.media.playback_id,32*u+text_.canvas_advance(state,26*uw)+40*uw,42*uw,22,theme.text);
         const auto elapsed=model_.backend.playback_position_us/1000000,total=model_.backend.playback_duration_us/1000000;
-        label(std::to_string(elapsed)+" / "+std::to_string(total)+" s   LEFT/RIGHT: keyframe   OK: pause/resume   BACK: gallery   DOWN: bar   UP: HUD " + std::string(!model_.backend.playback_hud?"UNAVAILABLE":model_.playback_hud_enabled?"ON":"OFF"),32*u,82*uw,20,theme.text);
+        label(std::to_string(elapsed)+" / "+std::to_string(total)+" s   LEFT/RIGHT: keyframe   OK: pause/resume   BACK: gallery   DOWN: bar   UP: HUD " + std::string(!model_.backend.playback_hud && !model_.backend.playback_overlay?"UNAVAILABLE":model_.playback_hud_enabled?"ON":"OFF"),32*u,82*uw,20,theme.text);
         const int left=int(32*u),right=width_-left;
         const auto duration=model_.backend.playback_duration_us;
         const double progress=duration?double(std::min(model_.backend.playback_position_us,duration))/duration:0;
@@ -1277,7 +1286,7 @@ void View::update(uint64_t now) {
         signature<<int(model_.scene)<<':'<<model_.gallery_selected<<':'<<model_.theme<<':'<<model_.feedback<<':'
             <<model_.gallery_delete_name<<':'<<model_.gallery_delete_chosen<<':'
             <<model_.backend.playback_position_us/100000<<':'<<model_.backend.playback_duration_us/1000000<<':'<<model_.backend.playback_seeking<<':'
-            <<model_.playback_hud_enabled<<bool(model_.backend.playback_hud)<<model_.backend.playback_telemetry_error<<model_.backend.playback_paused<<':'<<model_.backend.media.playback_id<<':'<<model_.backend.playback_error;
+            <<model_.playback_hud_enabled<<bool(model_.backend.playback_hud)<<model_.backend.playback_overlay<<model_.backend.playback_telemetry_error<<model_.backend.playback_paused<<':'<<model_.backend.media.playback_id<<':'<<model_.backend.playback_error;
         if(model_.scene==SceneMode::GalleryBrowse) {
             for(const auto& clip:model_.backend.recordings)signature<<clip.name<<':'<<clip.bytes<<':'<<int(clip.duration_s)<<';';
             // The live tile's badge: LIVE or LAST FRAME.
@@ -1523,6 +1532,7 @@ void View::update(uint64_t now) {
     rejected_inputs_ = model_.rejected_inputs;
     flight_version_ = model_.backend.flight_version; old_flight_fresh_ = flight_fresh;
     hud_revision_ = hud_->revision();
+    update_replay_overlay();
     update_tricks(now);
     update_library(now);
     update_stats(now);
