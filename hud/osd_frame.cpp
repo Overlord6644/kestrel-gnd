@@ -2,6 +2,8 @@
 // (the Frame) for the screens to draw from: the GL and the matrices, the
 // snapshot under osd_mutex, the video's state, the panels' matrices, the
 // link as measured.
+#include "ui/receiver_controls.hpp"
+#include "ui/recorded_readings.hpp"
 #include "ui/preferences.hpp"
 #include "hud/osd_detail.hpp"
 #include "system/gnd/link_range.hpp"
@@ -29,6 +31,7 @@ void OSD::render_frame() {
     draw_betaflight(f);
     draw_tricks(f);
     draw_link_edge(f);
+    capture_overlay(f);   // the recording's HUD overlay track (hud/osd_overlay.cpp)
     draw_menu(f);
     draw_prompt(f.screen_w, f.screen_h);
     if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);   // before the swap
@@ -177,7 +180,8 @@ void OSD::frame_timers() {
         configurator_->publish(prefs_);
         signal_render(prof::kWakeOther);
     }
-    const int arm = msp_osd.get_telem().arm;   // its own lock, before ours
+    const BfTelem telem_now = msp_osd.get_telem();   // its own lock, before ours
+    const int arm = telem_now.arm;
     pthread_mutex_lock(&osd_mutex);
     // Armed: the menu gets out of the way, wherever it is - a blade picked,
     // a row, a value being changed, the channel page. Only on the arming
@@ -209,6 +213,42 @@ void OSD::frame_timers() {
         menu_focus = 0;
         printf("menu: closed - armed\n");
         render_requested = true;
+    }
+    // The recording's readings (the unified recording's JSON track, change-only
+    // there): what this HUD shows, under the AR9311s' keys
+    // (ui/recorded_readings.hpp), 30 snapshots a second at most.
+    if (DvrRecorder::instance().inbox().recording()) {
+        const uint64_t now = get_time_us();
+        if (now - rec_readings_us_ >= 33000) {
+            rec_readings_us_ = now;
+            kestrel_ui::ReceiverState b;
+            b.flight = telem_now;
+            const bool linked = osd_vars.radio_link.state == 2;
+            const auto radio = parts_.radio.state();
+            b.vrx.stamp_us = now;
+            b.vrx.connected = linked;
+            b.vrx.mcs = linked ? radio.link.rx_mcs_val : -1;
+            b.vrx.frequency_mhz = radio.link.tx_freq;
+            b.vrx.voltage_mv = (int)lroundf(vrx_volts_cached_ * 1000.0f);
+            b.vrx.cpu_temperature_x100 = vrx_temp_md_ == INT_MIN ? kestrel_ui::Telemetry::unavailable : vrx_temp_md_ / 10;
+            // link.* from the shared controls (made once the menu has been up),
+            // twice a second: the rest of what they fill is the menu's
+            if (ui_rc_ && now - rec_link_us_ >= 500000) {
+                rec_link_us_ = now;
+                kestrel_ui::BackendState full;
+                ui_rc_->update(full, now);
+                rec_link_ = full.link;
+            }
+            b.link = rec_link_;
+            b.video.width = (int)osd_vars.video_width;
+            b.video.height = (int)osd_vars.video_height;
+            b.video.fps = osd_vars.current_framerate;
+            b.video.latency_ms = osd_vars.total_latency_avg > 0 ? osd_vars.total_latency_avg : -1;
+            if (video_decoding()) b.media.video_stamp_us = now;
+            auto s = std::make_shared<media::TelemetrySample>();
+            kestrel_ui::record_readings(b, now, *s);
+            DvrRecorder::instance().inbox().put_readings(std::move(s), dvr::rec_now_us());
+        }
     }
     // DVR > Record on Arm (ui/record_on_arm.hpp, the AR9311s' too). The
     // recorder opens and closes files, and the beeper is the front panel's,

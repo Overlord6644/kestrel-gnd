@@ -38,6 +38,7 @@ struct MspOsdCmd {
 class MspOsd {
     private:
         std::mutex mtx;
+        std::function<void(uint16_t, const uint8_t*, size_t)> frame_tap_;
         
         // Parsing State
         int state = 0;
@@ -198,6 +199,12 @@ class MspOsd {
         void parse_bytes(const uint8_t* p, size_t size);
         
         void handle_msp_frame(uint16_t function, const uint8_t* payload, size_t size);
+        // Every MSP frame the FC relays, as it is (the recording's raw MSP,
+        // the unified recording's JSON track): on the thread that feeds this.
+        // Set before the bytes start.
+        void set_frame_tap(std::function<void(uint16_t function, const uint8_t* payload, size_t size)> tap) {
+            frame_tap_ = std::move(tap);
+        }
         BfTelem get_telem();
         // Tools only (tools/test/hud_shot): get_telem() gives t, stamped now,
         // whatever the flight controller said; nullptr back to its own.

@@ -129,7 +129,8 @@ typedef enum
 {
     e_audio,
     e_video,
-    e_private
+    e_private,
+    e_meta      /* fpvOS: timed metadata - 'meta' handler, 'nmhd', MP4E_add_meta_track */
 } track_media_kind_t;
 
 typedef struct
@@ -530,6 +531,39 @@ int MP4E_set_finalize(MP4E_mux_t *mux);
 int MP4E_flush(MP4E_mux_t *mux);
 
 /**
+*   fpvOS: a timed metadata track (ISO/IEC 14496-12 12.3): handler 'meta',
+*   media header 'nmhd', and a sample entry of type `entry`:
+*     "gpmd"  GoPro's GPMF (no fields after the SampleEntry's own), or
+*     "mett"  TextMetaDataSampleEntry: content_encoding "" and mime_format `mime`.
+*   handler_name is the hdlr's name ("fpvOS GPMF", "GoPro MET", ...).
+*   In fragmented mode every track must be added before the first sample of
+*   any: the moov goes out with the first fragment. Samples go in with
+*   MP4E_put_sample_at. A track left without samples is not in the file once
+*   it is made plain (MP4E_set_finalize, or recovered).
+*
+*   return the track's number (as MP4E_add_track), or MP4E_STATUS_*
+*/
+int MP4E_add_meta_track(MP4E_mux_t *mux, unsigned time_scale, const char entry[4], const char *mime,
+                        const char *handler_name);
+
+/**
+*   fpvOS: one sample of a metadata track at decode time `time` (the track's
+*   timescale; all of the DVR's tracks share the video's 90 kHz and its t = 0),
+*   lasting `duration`. Written at once, as its own fragment (moof + mdat) in
+*   fragmented mode - only before the file's first video fragment is it kept
+*   back, until the moov is out. A sample later than the end of the one
+*   before leaves a gap: the fragment's tfdt says where it starts, and the
+*   plain index (which has no gaps) lengthens the sample before it; a gap
+*   before the first sample becomes an empty edit (edts/elst). A time before
+*   the end of the sample before is moved up to it. kind: MP4E_SAMPLE_RANDOM_ACCESS
+*   (a sync sample) or MP4E_SAMPLE_DEFAULT.
+*
+*   return error code MP4E_STATUS_*
+*/
+int MP4E_put_sample_at(MP4E_mux_t *mux, int track_num, const void *data, int data_bytes, uint64_t time,
+                       int duration, int kind);
+
+/**
 *   fpvOS: the HEVC decoder configuration (hvcC) fields an SPS determines:
 *   the 12 bytes of general profile, tier, compatibility, constraint flags and
 *   level, then the chroma format and bit depths. sps is one NAL unit, header
@@ -748,6 +782,18 @@ typedef struct
     minimp4_vector_t vpps;  // not used for audio
     minimp4_vector_t vvps;  // used for HEVC
 
+    /* fpvOS: fragments are per track - each track its own decode time and
+       its own sample held back for continuations (video) */
+    uint64_t frag_time;     // decode time of the track's next fragment: the end of its last sample
+    int frag_pending;       // pending_sample holds a sample (and continuations) not written yet
+    int frag_duration, frag_kind;
+    /* fpvOS: e_meta tracks (MP4E_add_meta_track) */
+    uint32_t sample_entry;  // 'gpmd', 'mett'
+    char *mime;             // mett's mime_format
+    char *handler_name;
+    uint64_t first_time;    // the first sample's decode time: an empty edit before it
+    int have_first;
+    minimp4_vector_t early; // samples before the file's moov: {u64 time, i32 duration, i32 kind, i32 bytes, data}
 } track_t;
 
 typedef struct MP4E_mux_tag
@@ -763,9 +809,6 @@ typedef struct MP4E_mux_tag
     int sequential_mode_flag;
     int enable_fragmentation; // flag, indicating streaming-friendly 'fragmentation' mode
     int fragments_count;      // # of fragments in 'fragmentation' mode
-    uint64_t fragment_time;   // fpvOS: decode time of the next fragment (sum of durations so far)
-    int frag_track;           // fpvOS: track of the picture held in pending_sample, -1 if none
-    int frag_duration, frag_kind;
     int finalize;             // fpvOS: MP4E_set_finalize - made plain on close
     int64_t moov_pos;         // fpvOS: where the fragmented file's moov went,
     int64_t first_moof_pos;   //   and its first fragment, when finalizing
@@ -892,8 +935,6 @@ MP4E_mux_t *MP4E_open(int sequential_mode_flag, int enable_fragmentation, void *
     mux->sequential_mode_flag = sequential_mode_flag || enable_fragmentation;
     mux->enable_fragmentation = enable_fragmentation;
     mux->fragments_count = 0;
-    mux->fragment_time = 0;
-    mux->frag_track = -1;
     mux->finalize = 0;
     mux->moov_pos = 0;
     mux->first_moof_pos = 0;
@@ -1044,12 +1085,15 @@ static unsigned get_duration(const track_t *tr)
 
 /**
 *   fpvOS: a track's length in its own timescale. A fragmented file's samples
-*   are not kept in the index, so there it is the running decode time - the
-*   file has one track, the DVR's video.
+*   are not kept in the index, so there it is the track's running decode time.
+*   A metadata track's index starts at its first sample (an empty edit before
+*   it): its length is counted from there.
 */
 static unsigned track_duration(const MP4E_mux_t *mux, const track_t *tr)
 {
-    return mux->enable_fragmentation ? (unsigned)mux->fragment_time : get_duration(tr);
+    if (mux->enable_fragmentation)
+        return (unsigned)(tr->frag_time - (tr->info.track_media_kind == e_meta ? tr->first_time : 0));
+    return get_duration(tr);
 }
 
 static int write_pending_data(MP4E_mux_t *mux, track_t *tr)
@@ -1129,13 +1173,16 @@ static int mp4e_write_fragment_header(MP4E_mux_t *mux, int track_num, int data_b
                 flags |= 0x20;          // default-sample-flags-present
             else
                 flags |= 0x08;          // default-sample-duration-present
-            flags =  (tr->info.track_media_kind == e_video) ? 0x20020 : 0x20008;
+            flags =  (tr->info.track_media_kind == e_video || tr->info.track_media_kind == e_meta) ? 0x20020 : 0x20008;
 
             ATOM_FULL(BOX_tfhd, flags)
                 WRITE_4(track_num + 1); // track_ID
                 if (tr->info.track_media_kind == e_video)
                 {
                     WRITE_4(0x1010000); // default_sample_flags
+                } else if (tr->info.track_media_kind == e_meta)
+                {
+                    WRITE_4(0x10000);   // fpvOS: default_sample_flags: not a sync sample (sync: first_sample_flags)
                 } else
                 {
                     WRITE_4(duration);
@@ -1206,26 +1253,19 @@ static int mp4e_write_mdat_box(MP4E_mux_t *mux, uint32_t size)
 /**
 *   Add new sample to specified track
 */
+static int mp4e_drain_early(MP4E_mux_t *mux);
+
 /*
-*   fpvOS: write the fragment held in the track's pending_sample, if any.
+*   fpvOS: one fragment - moof, mdat and the sample - of track_num at decode
+*   time `timestamp`, the sample also in the plain index when finalizing. The
+*   file's first fragment writes the moov first.
 */
-static int mp4e_flush_fragment(MP4E_mux_t *mux)
+static int mp4e_write_fragment(MP4E_mux_t *mux, int track_num, const void *data, int data_bytes,
+                               int duration, int kind, uint64_t timestamp)
 {
-    track_t *tr;
-    int duration = mux->frag_duration, data_bytes;
-    if (mux->frag_track < 0)
-        return MP4E_STATUS_OK;
-    tr = ((track_t*)mux->tracks.data) + mux->frag_track;
-    data_bytes = tr->pending_sample.bytes;
-    #if MP4D_TFDT_SUPPORT
-    // fpvOS: the running sum of the durations actually given, not
-    // fragments * this duration - DVR samples carry their real arrival
-    // times, and the constant-rate assumption put every later fragment
-    // at the wrong time.
-    uint64_t timestamp = mux->fragment_time;
-    mux->fragment_time += (uint64_t)duration;
-    #endif
-    if (!mux->fragments_count++)
+    track_t *tr = ((track_t*)mux->tracks.data) + track_num;
+    int first = !mux->fragments_count++;
+    if (first)
     {
         mux->moov_pos = mux->write_pos;
         ERR(mp4e_flush_index(mux)); // write file headers before 1st sample
@@ -1233,19 +1273,50 @@ static int mp4e_flush_fragment(MP4E_mux_t *mux)
     }
     // write MOOF + MDAT + sample data
     #if MP4D_TFDT_SUPPORT
-    ERR(mp4e_write_fragment_header(mux, mux->frag_track, data_bytes, duration, mux->frag_kind, timestamp));
+    ERR(mp4e_write_fragment_header(mux, track_num, data_bytes, duration, kind, timestamp));
     #else
-    ERR(mp4e_write_fragment_header(mux, mux->frag_track, data_bytes, duration, mux->frag_kind));
+    (void)timestamp;
+    ERR(mp4e_write_fragment_header(mux, track_num, data_bytes, duration, kind));
     #endif
     // write MDAT box for each sample
     ERR(mp4e_write_mdat_box(mux, data_bytes + 8));
     // fpvOS: the sample for the plain index, at the data about to be written
-    if (mux->finalize && !add_sample_descriptor(mux, tr, data_bytes, duration, mux->frag_kind))
+    if (mux->finalize && !add_sample_descriptor(mux, tr, data_bytes, duration, kind))
         return MP4E_STATUS_NO_MEMORY;
-    ERR(mux->write_callback(mux->write_pos, tr->pending_sample.data, data_bytes, mux->token));
+    ERR(mux->write_callback(mux->write_pos, data, data_bytes, mux->token));
     mux->write_pos += data_bytes;
+    if (first)
+        ERR(mp4e_drain_early(mux)); // fpvOS: metadata given before the moov could go out
+    return MP4E_STATUS_OK;
+}
+
+/*
+*   fpvOS: write the fragment held in the track's pending_sample, if any.
+*/
+static int mp4e_flush_fragment(MP4E_mux_t *mux, int track_num)
+{
+    track_t *tr = ((track_t*)mux->tracks.data) + track_num;
+    int duration = tr->frag_duration;
+    if (!tr->frag_pending)
+        return MP4E_STATUS_OK;
+    tr->frag_pending = 0;
+    // fpvOS: the running sum of the durations actually given, not
+    // fragments * this duration - DVR samples carry their real arrival
+    // times, and the constant-rate assumption put every later fragment
+    // at the wrong time.
+    uint64_t timestamp = tr->frag_time;
+    tr->frag_time += (uint64_t)duration;
+    ERR(mp4e_write_fragment(mux, track_num, tr->pending_sample.data, tr->pending_sample.bytes, duration,
+                            tr->frag_kind, timestamp));
     tr->pending_sample.bytes = 0;
-    mux->frag_track = -1;
+    return MP4E_STATUS_OK;
+}
+
+static int mp4e_flush_all_fragments(MP4E_mux_t *mux)
+{
+    int ntr, ntracks = mux->tracks.bytes / sizeof(track_t);
+    for (ntr = 0; ntr < ntracks; ntr++)
+        ERR(mp4e_flush_fragment(mux, ntr));
     return MP4E_STATUS_OK;
 }
 
@@ -1253,7 +1324,7 @@ int MP4E_flush(MP4E_mux_t *mux)
 {
     if (!mux || !mux->enable_fragmentation)
         return MP4E_STATUS_BAD_ARGUMENTS;
-    return mp4e_flush_fragment(mux);
+    return mp4e_flush_all_fragments(mux);
 }
 
 int MP4E_put_sample(MP4E_mux_t *mux, int track_num, const void *data, int data_bytes, int duration, int kind)
@@ -1272,17 +1343,17 @@ int MP4E_put_sample(MP4E_mux_t *mux, int track_num, const void *data, int data_b
         // fragment - as the non-fragmented index already merges them.
         if (kind == MP4E_SAMPLE_CONTINUATION)
         {
-            if (mux->frag_track != track_num)
+            if (!tr->frag_pending)
                 return MP4E_STATUS_BAD_ARGUMENTS; // no picture to continue
             return minimp4_vector_put(&tr->pending_sample, data, data_bytes)
                 ? MP4E_STATUS_OK : MP4E_STATUS_NO_MEMORY;
         }
-        ERR(mp4e_flush_fragment(mux));
+        ERR(mp4e_flush_fragment(mux, track_num));
         if (!minimp4_vector_put(&tr->pending_sample, data, data_bytes))
             return MP4E_STATUS_NO_MEMORY;
-        mux->frag_track = track_num;
-        mux->frag_duration = duration;
-        mux->frag_kind = kind;
+        tr->frag_pending = 1;
+        tr->frag_duration = duration;
+        tr->frag_kind = kind;
         return MP4E_STATUS_OK;
     }
 
@@ -1315,6 +1386,142 @@ int MP4E_put_sample(MP4E_mux_t *mux, int track_num, const void *data, int data_b
         mux->write_pos += data_bytes;
     }
     return MP4E_STATUS_OK;
+}
+
+/*
+*   fpvOS: timed metadata tracks
+*/
+int MP4E_add_meta_track(MP4E_mux_t *mux, unsigned time_scale, const char entry[4], const char *mime,
+                        const char *handler_name)
+{
+    MP4E_track_t info;
+    track_t *tr;
+    int ntr;
+    if (!mux || !entry || !time_scale || (mux->enable_fragmentation && mux->fragments_count))
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    memset(&info, 0, sizeof(info));
+    info.track_media_kind = e_meta;
+    info.language[0] = 'u'; info.language[1] = 'n'; info.language[2] = 'd';
+    info.time_scale = time_scale;
+    ntr = MP4E_add_track(mux, &info);
+    if (ntr < 0)
+        return ntr;
+    tr = ((track_t*)mux->tracks.data) + ntr;
+    tr->sample_entry = FOUR_CHAR_INT(entry[0], entry[1], entry[2], entry[3]);
+    tr->mime = strdup(mime ? mime : "");
+    tr->handler_name = strdup(handler_name ? handler_name : "");
+    if (!tr->mime || !tr->handler_name)
+        return MP4E_STATUS_NO_MEMORY;
+    return ntr;
+}
+
+/* The index entry for a metadata sample at `time`: the gap since the sample
+   before goes into that one's duration. */
+static int mp4e_meta_index(MP4E_mux_t *mux, track_t *tr, int data_bytes, uint64_t time, int duration, int kind)
+{
+    if (tr->smpl.bytes >= (int)sizeof(sample_t) && time > tr->frag_time)
+        ((sample_t*)(tr->smpl.data + tr->smpl.bytes) - 1)->duration += (unsigned)(time - tr->frag_time);
+    return add_sample_descriptor(mux, tr, data_bytes, duration, kind) ? MP4E_STATUS_OK : MP4E_STATUS_NO_MEMORY;
+}
+
+static int mp4e_put_meta(MP4E_mux_t *mux, int track_num, const void *data, int data_bytes, uint64_t time,
+                         int duration, int kind)
+{
+    track_t *tr = ((track_t*)mux->tracks.data) + track_num;
+    if (!tr->have_first)
+    {
+        tr->have_first = 1;
+        tr->first_time = time;
+        tr->frag_time = time;
+    }
+    if (time < tr->frag_time)
+        time = tr->frag_time;
+    if (duration <= 0)
+        duration = 1;
+    if (mux->enable_fragmentation)
+    {
+        // the gap goes into the plain index here; mp4e_write_fragment adds the sample
+        if (mux->finalize && tr->smpl.bytes >= (int)sizeof(sample_t) && time > tr->frag_time)
+            ((sample_t*)(tr->smpl.data + tr->smpl.bytes) - 1)->duration += (unsigned)(time - tr->frag_time);
+        tr->frag_time = time + (uint64_t)duration;
+        return mp4e_write_fragment(mux, track_num, data, data_bytes, duration, kind, time);
+    }
+    ERR(mp4e_meta_index(mux, tr, data_bytes, time, duration, kind));
+    tr->frag_time = time + (uint64_t)duration;
+    ERR(mux->write_callback(mux->write_pos, data, data_bytes, mux->token));
+    mux->write_pos += data_bytes;
+    return MP4E_STATUS_OK;
+}
+
+int MP4E_put_sample_at(MP4E_mux_t *mux, int track_num, const void *data, int data_bytes, uint64_t time,
+                       int duration, int kind)
+{
+    track_t *tr;
+    if (!mux || !data || data_bytes < 0 || track_num < 0 || track_num >= (int)(mux->tracks.bytes / sizeof(track_t)))
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    tr = ((track_t*)mux->tracks.data) + track_num;
+    if (tr->info.track_media_kind != e_meta || kind == MP4E_SAMPLE_CONTINUATION || mux->sequential_mode_flag != mux->enable_fragmentation)
+        return MP4E_STATUS_BAD_ARGUMENTS;   // (sequential, unfragmented: not for metadata)
+    if (mux->enable_fragmentation && !mux->fragments_count)
+    {
+        // No moov yet - it waits for the video's first picture and its
+        // parameter sets: kept until the first fragment is out.
+        unsigned char hdr[20], *p = hdr;
+        WRITE_4((uint32_t)(time >> 32)); WRITE_4((uint32_t)time);
+        WRITE_4(duration); WRITE_4(kind); WRITE_4(data_bytes);
+        if (!minimp4_vector_put(&tr->early, hdr, sizeof(hdr)) || !minimp4_vector_put(&tr->early, data, data_bytes))
+            return MP4E_STATUS_NO_MEMORY;
+        return MP4E_STATUS_OK;
+    }
+    return mp4e_put_meta(mux, track_num, data, data_bytes, time, duration, kind);
+}
+
+static int mp4e_drain_early(MP4E_mux_t *mux)
+{
+    int ntr, ntracks = mux->tracks.bytes / sizeof(track_t);
+    for (ntr = 0; ntr < ntracks; ntr++)
+    {
+        track_t *tr = ((track_t*)mux->tracks.data) + ntr;
+        int at = 0;
+        while (at + 20 <= tr->early.bytes)
+        {
+            const unsigned char *h = tr->early.data + at;
+            uint64_t time = ((uint64_t)((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) << 32) |
+                            (uint32_t)((h[4] << 24) | (h[5] << 16) | (h[6] << 8) | h[7]);
+            int duration = (int)((h[8] << 24) | (h[9] << 16) | (h[10] << 8) | h[11]);
+            int kind = (int)((h[12] << 24) | (h[13] << 16) | (h[14] << 8) | h[15]);
+            int bytes = (int)((h[16] << 24) | (h[17] << 16) | (h[18] << 8) | h[19]);
+            ERR(mp4e_put_meta(mux, ntr, h + 20, bytes, time, duration, kind));
+            at += 20 + bytes;
+        }
+        minimp4_vector_reset(&tr->early);
+    }
+    return MP4E_STATUS_OK;
+}
+
+/* At close: each metadata track's last sample lasts to the end of the video
+   (track 0), in the plain index. */
+static void mp4e_meta_to_end(MP4E_mux_t *mux)
+{
+    int ntr, ntracks = mux->tracks.bytes / sizeof(track_t);
+    uint64_t end;
+    if (ntracks < 1)
+        return;
+    {
+        track_t *v = (track_t*)mux->tracks.data;
+        end = mux->enable_fragmentation ? v->frag_time : get_duration(v);
+    }
+    for (ntr = 1; ntr < ntracks; ntr++)
+    {
+        track_t *tr = ((track_t*)mux->tracks.data) + ntr;
+        if (tr->info.track_media_kind != e_meta || tr->smpl.bytes < (int)sizeof(sample_t))
+            continue;
+        if (end > tr->frag_time)
+        {
+            ((sample_t*)(tr->smpl.data + tr->smpl.bytes) - 1)->duration += (unsigned)(end - tr->frag_time);
+            tr->frag_time = end;
+        }
+    }
 }
 
 /**
@@ -1498,6 +1705,12 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
         index_bytes += tr->smpl.bytes * (sizeof(sample_t) + 4 + 4) / sizeof(sample_t);
         index_bytes += tr->vsps.bytes;
         index_bytes += tr->vpps.bytes;
+        index_bytes += tr->vvps.bytes;   // fpvOS: the HEVC VPS, which was not counted
+        if (tr->mime)
+            index_bytes += strlen(tr->mime) + 1;
+        if (tr->handler_name)
+            index_bytes += strlen(tr->handler_name) + 1;
+        index_bytes += 64;               // fpvOS: an edit list
 
         ERR(write_pending_data(mux, tr));
     }
@@ -1597,17 +1810,28 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
             case e_private:
                 handler_type = MP4E_HANDLER_TYPE_GESM;
                 break;
+            case e_meta:
+                handler_type = FOUR_CHAR_INT('m', 'e', 't', 'a');
+                handler_ascii = tr->handler_name;
+                break;
             default:
                 return MP4E_STATUS_BAD_ARGUMENTS;
         }
 
+        // fpvOS: a metadata track's index starts at its first sample; an
+        // empty edit puts it there on the movie's timeline.
+        unsigned edit_gap = 0;
+        if (tr->info.track_media_kind == e_meta && tr->first_time)
+            edit_gap = (unsigned)(tr->first_time * MOOV_TIMESCALE / tr->info.time_scale);
+
         ATOM(BOX_trak);
-            ATOM_FULL(BOX_tkhd, 7); // flag: 1=trak enabled; 2=track in movie; 4=track in preview
+            // flag: 1=trak enabled; 2=track in movie; 4=track in preview (fpvOS: metadata: enabled only)
+            ATOM_FULL(BOX_tkhd, tr->info.track_media_kind == e_meta ? 1 : 7);
             WRITE_4(0);             // creation_time
             WRITE_4(0);             // modification_time
             WRITE_4(ntr + 1);       // track_ID
             WRITE_4(0);             // reserved
-            WRITE_4((unsigned)(duration * 1LL * MOOV_TIMESCALE / tr->info.time_scale));
+            WRITE_4(edit_gap + (unsigned)(duration * 1LL * MOOV_TIMESCALE / tr->info.time_scale));
             WRITE_4(0); WRITE_4(0); // reserved[2]
             WRITE_2(0);             // layer
             WRITE_2(0);             // alternate_group
@@ -1619,7 +1843,8 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
             WRITE_4(0); WRITE_4(0x00010000); WRITE_4(0);
             WRITE_4(0); WRITE_4(0); WRITE_4(0x40000000);
 
-            if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private)
+            if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private ||
+                tr->info.track_media_kind == e_meta)
             {
                 WRITE_4(0); // width
                 WRITE_4(0); // height
@@ -1629,6 +1854,21 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                 WRITE_4(tr->info.u.v.height*0x10000); // height
             }
             END_ATOM;
+
+            if (edit_gap && !mux->enable_fragmentation)
+            {
+                ATOM(FOUR_CHAR_INT('e', 'd', 't', 's'));
+                    ATOM_FULL(FOUR_CHAR_INT('e', 'l', 's', 't'), 0);
+                        WRITE_4(2);                         // entry_count
+                        WRITE_4(edit_gap);                  // segment_duration: nothing...
+                        WRITE_4(0xffffffff);                // media_time -1: an empty edit
+                        WRITE_4(0x00010000);                // media_rate 1.0
+                        WRITE_4((unsigned)(duration * 1LL * MOOV_TIMESCALE / tr->info.time_scale));
+                        WRITE_4(0);                         // ...then the media from its start
+                        WRITE_4(0x00010000);
+                    END_ATOM;
+                END_ATOM;
+            }
 
             ATOM(BOX_mdia);
                 ATOM_FULL(BOX_mdhd, 0);
@@ -1680,6 +1920,12 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                         WRITE_2(0); WRITE_2(0); WRITE_2(0); // opcolor[3]
                         END_ATOM;
                     }
+                    if (tr->info.track_media_kind == e_meta)
+                    {
+                        // fpvOS: Null Media Header Box, as timed metadata has
+                        ATOM_FULL(FOUR_CHAR_INT('n', 'm', 'h', 'd'), 0);
+                        END_ATOM;
+                    }
 
                     ATOM(BOX_dinf);
                         ATOM_FULL(BOX_dref, 0);
@@ -1697,6 +1943,24 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                     ATOM(BOX_stbl);
                         ATOM_FULL(BOX_stsd, 0);
                         WRITE_4(1); // entry_count;
+
+                        if (tr->info.track_media_kind == e_meta)
+                        {
+                            // fpvOS: MetaDataSampleEntry - 'gpmd' as GoPro writes it (the
+                            // SampleEntry only), 'mett' with its two strings
+                            ATOM(tr->sample_entry);
+                                WRITE_4(0); WRITE_2(0); // reserved[6]
+                                WRITE_2(1);             // data_reference_index
+                                if (tr->sample_entry == FOUR_CHAR_INT('m', 'e', 't', 't'))
+                                {
+                                    WRITE_1(0);         // content_encoding: ""
+                                    for (i = 0; i < (int)strlen(tr->mime) + 1; i++)
+                                    {
+                                        WRITE_1(tr->mime[i]);
+                                    }
+                                }
+                            END_ATOM;
+                        }
 
                         if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private)
                         {
@@ -2038,7 +2302,7 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
         END_ATOM;
     }
 
-    if (mux->enable_fragmentation)
+    if (mux->enable_fragmentation && ntracks)
     {
         track_t *tr = ((track_t*)mux->tracks.data) + 0;
         // fpvOS: in the movie's timescale, as mvhd's
@@ -2091,6 +2355,7 @@ static int mp4e_finalize(MP4E_mux_t *mux)
     int err;
 
     // The plain index: the moov minimp4 writes for an unfragmented file.
+    mp4e_meta_to_end(mux);
     mux->enable_fragmentation = 0;
     err = mp4e_flush_index(mux);
     mux->enable_fragmentation = 1;
@@ -2119,10 +2384,12 @@ int MP4E_close(MP4E_mux_t *mux)
     if (!mux)
         return MP4E_STATUS_BAD_ARGUMENTS;
     if (!mux->enable_fragmentation)
-        err = mp4e_flush_index(mux);
-    else
     {
-        err = mp4e_flush_fragment(mux); // fpvOS: the last picture
+        mp4e_meta_to_end(mux);
+        err = mp4e_flush_index(mux);
+    } else
+    {
+        err = mp4e_flush_all_fragments(mux); // fpvOS: the last picture
         if (!err && mux->finalize && mux->fragments_count)
             err = mp4e_finalize(mux);
     }
@@ -2137,6 +2404,9 @@ int MP4E_close(MP4E_mux_t *mux)
         minimp4_vector_reset(&tr->vpps);
         minimp4_vector_reset(&tr->smpl);
         minimp4_vector_reset(&tr->pending_sample);
+        minimp4_vector_reset(&tr->early);
+        free(tr->mime);
+        free(tr->handler_name);
     }
     minimp4_vector_reset(&mux->tracks);
     free(mux);
@@ -3171,6 +3441,11 @@ broken_android_meta_hack:
                             stack[depth].format = BOX_ATOM;
                             box_bytes = FullAtomVersionAndFlags;
                             TRACE(("Bad metadata box detected (Android bug?)!\n"));
+                            // fpvOS: a QuickTime 'meta' (no version and flags,
+                            // as the recording comment's) lands here, past the
+                            // tr = NULL below: without this its 'mdta' hdlr
+                            // became the last track's handler type.
+                            tr = NULL;
                             goto broken_android_meta_hack;
                         }
                     }

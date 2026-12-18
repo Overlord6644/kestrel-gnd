@@ -11,7 +11,9 @@
 #include <optional>
 #include <map>
 #include <list>
+#include <utility>
 
+namespace overlay { class Encoder; }
 namespace kestrel_ui {
 // HUD > Trick Score's layout pass (view_tricks.cpp): where a thing would be drawn, and a hash of
 // what it is - the same in two frames, it need not be painted again.
@@ -34,6 +36,12 @@ public:
     lv_area_t picker_band() const;
     // How far the idle wordmark and "Ready" are moved across, in pixels.
     int title_dx() const { return title_dx_; }
+    // The recording's HUD overlay track (ui/overlay_track.hpp): while one is
+    // set - the recorder recording - each update() gives it what the recorded
+    // layers changed (view_overlay.cpp). nullptr: not recording.
+    void set_overlay(overlay::Encoder* encoder);
+    // Microseconds update() spent capturing for it, since the last take.
+    uint64_t take_overlay_us() { return std::exchange(overlay_us_, 0); }
     int edge_opacity() const { return edge_opacity_; }   // the link glow's applied opacity, of 255
 private:
     const Controller& controller_;
@@ -154,6 +162,9 @@ private:
     void plan_solid_ground();
     bool store_solid_ground(lv_layer_t* layer);
     bool hud_drawn_at(size_t region) const;
+    // As hud_drawn_at, without the menu: the recording keeps a wing an
+    // unfolded blade covers (the menu is not recorded).
+    bool hud_recorded_at(size_t region) const;
     void draw_idle(lv_layer_t* layer);
     bool animating_ = false;
     bool capturing_menu_ = false;
@@ -230,6 +241,29 @@ private:
     void prepare_menu_snapshot();
     void drop_menu_snapshot();
     static void draw_event(lv_event_t* event);
+    void draw_clock(lv_layer_t* layer);
+    // The overlay track's capture (view_overlay.cpp). Layers: the HUD
+    // regions by index (0-7), the warning strips (8, 9), Betaflight's OSD (10),
+    // the clock (11). What the track holds of each, to send only changes.
+    struct OverlayLayer {
+        bool known = false, had_image = false;
+        bool pending = false;   // defined while not shown: its image goes with the sample that shows it
+        lv_obj_t* object = nullptr;
+        uint8_t z = 0;
+        int x = 0, y = 0, w = 0, h = 0, dx = 0, dy = 0, opa = 255, visible = 1;
+        uint32_t tint = 0xffffff;
+    };
+    overlay::Encoder* overlay_ = nullptr;
+    std::array<OverlayLayer, 12> overlay_layers_{};
+    std::array<uint16_t,1060> overlay_bf_grid_{};
+    std::array<std::array<int,2>,20> overlay_bf_span_{};   // each OSD row's drawn columns in the track [x1, x2)
+    std::string overlay_clock_;
+    int overlay_theme_ = -1;
+    uint64_t overlay_hud_revision_ = 0, overlay_us_ = 0;
+    lv_obj_t* overlay_capture_ = nullptr;
+    int overlay_drawing_ = 0;   // what overlay_capture_ draws: 1 the OSD, 2 the clock
+    void capture_overlay();
+    bool overlay_snapshot(int what, int x, int y, int w, int h, std::vector<uint32_t>& out);
 public:
     // --profile: microseconds spent drawing idle art, HUD, picker and the
     // rest, since the last take.

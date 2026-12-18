@@ -46,6 +46,8 @@
 #include "httpd/server.hpp"
 #include "httpd/settings.hpp"
 #include "app/recorded_hud.hpp"
+#include "app/overlay_recording.hpp"
+#include "app/recording_header.hpp"
 #include "dvr/settings.hpp"
 #include "msp/msp_osd.hpp"
 #include "motion/imu_reader.hpp"
@@ -482,6 +484,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         DvrSink recording_sink(codec,recorder);
         Ar8030Link link(radio_model, o.link, settings, codec, receiver.decoder, &stop);
         link.add_video_sink(&recording_sink);
+        // The unified recording (dvr/camera_track.hpp): each file's JSON
+        // header - build, settings, HUD, air unit, IMU - and the FC's raw MSP
+        // responses into its JSON track. Let go before link and recorder.
+        app::set_recording_header(recorder.inbox(),settings,radio_model,bsp::board().name,link);
+        flight_controller.set_frame_tap([&recorder](uint16_t f,const uint8_t* p,size_t n){recorder.inbox().put_msp(f,p,n,dvr::rec_now_us());});
+        struct RecordingTaps {
+            dvr::StreamRecorder& r;MspOsd& fc;
+            ~RecordingTaps(){app::clear_recording_header(r.inbox());fc.set_frame_tap(nullptr);}
+        } recording_taps{recorder,flight_controller};
         // Strips (kestrel-air's, the P1's): each decoded by a Wave5 decoder of
         // its own straight into its rows of the whole picture (fpvOS kernel
         // patch 0037), the live decoder letting go of the hardware meanwhile.
@@ -800,6 +811,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             (o.vector ? "kestrel-hud-vector" : "kestrel-hud");
         kestrel_ui::HudClient hud(ui_w,ui_h,o.assets,hud_executable.string(),model.ui_scale,model.arena_style()!=0);
         kestrel_ui::View view(controller, ui_w, ui_h, o.assets, &hud);
+        // The HUD overlay track of each FPV recording (app/overlay_recording.hpp),
+        // the same as the VRX Pro's: the View's layers into the recorder's file.
+        app::OverlayRecording<kestrel_ui::View> overlay_recording(recorder.inbox(), view);
         model.backend.bf_available=view.betaflight_available();
         uint32_t bf_version=~uint32_t(0);
         uint32_t fc_last_frames=0;
@@ -1387,6 +1401,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     }catch(const std::exception& e){model.backend.playback_telemetry_error=e.what();}
                 }
             }
+            overlay_recording.tick();
             const auto render_start = kestrel_ui::monotonic_us();
             view.update(ui_now);
             const auto updated = kestrel_ui::monotonic_us();

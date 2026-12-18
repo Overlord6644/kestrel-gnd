@@ -90,7 +90,10 @@ std::vector<uint8_t> read_body(int fd, uint64_t off, uint64_t n, size_t cap) {
 
 // A fragmented MP4's length, from the last of its fragments: that fragment's
 // decode time plus its samples' durations, in the track's timescale. -1 if the
-// tail of the file holds no fragment that parses.
+// tail of the file holds no fragment that parses. Only the video's fragments
+// count (track_ID 1, the first trak: the DVR writes the video first); the
+// metadata tracks' (the unified recording's GPMF, JSON, overlay) are
+// written between them, a GPMF second ahead of the pictures it spans.
 double last_fragment_end(int fd, uint64_t file_size, uint32_t scale, uint32_t trex_duration) {
     // A fragment is one picture, so the last moof lies within the last
     // picture's size of the end; a big I-frame is well under this.
@@ -102,14 +105,15 @@ double last_fragment_end(int fd, uint64_t file_size, uint32_t scale, uint32_t tr
         const uint32_t size = be32(&t[o]);
         if (size < 16 || size > tail - o) continue;
         uint64_t start = 0, sum = 0;
-        bool have_tfdt = false, have_trun = false;
+        bool have_tfdt = false, have_trun = false, other = false;
         each_box(&t[o + 8], size - 8, [&](const uint8_t* type, const uint8_t* b, size_t n) {
             if (memcmp(type, "traf", 4) != 0) return;
             uint32_t def_duration = trex_duration;
             each_box(b, n, [&](const uint8_t* type, const uint8_t* b, size_t n) {
-                if (n < 8) return;
+                if (n < 8 || other) return;
                 const uint32_t flags = be32(b) & 0xffffff;
                 if (memcmp(type, "tfhd", 4) == 0) {
+                    if (be32(b + 4) != 1) { other = true; return; }   // not the video's
                     size_t f = 8;                        // version/flags, track_ID
                     if (flags & 0x01) f += 8;            // base-data-offset
                     if (flags & 0x02) f += 4;            // sample-description-index
@@ -134,7 +138,7 @@ double last_fragment_end(int fd, uint64_t file_size, uint32_t scale, uint32_t tr
                 }
             });
         });
-        if (have_tfdt && have_trun) return (double)(start + sum) / scale;
+        if (!other && have_tfdt && have_trun) return (double)(start + sum) / scale;
     }
     return -1;
 }

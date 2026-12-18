@@ -12,19 +12,99 @@
 //   - the file brought up to the stream's parameter sets before a picture
 //     (param_sets.hpp: one changed under the file's pictures needs a new
 //     file, which the recorder opens - gehee/fpvOS#35);
-//   - a picture's duration: the time to the next one, snapped to nominal.
+//   - a picture's duration: the time to the next one, snapped to nominal;
+//   - the unified recording's data tracks (dvr/rec_tracks.hpp): the IMU SEI
+//     taken out of the pictures into a GPMF track, the JSON metadata track,
+//     and any track a producer registers (RecInbox::add_track - the HUD
+//     overlay's), all on the video's timeline.
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <functional>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include "dvr/param_sets.hpp"
 // minimp4.h stays out of this header: it declares its box enum outside its
 // include guard, so a file may include it once only (dvr.hpp does).
 
 class DvrWriter;
+namespace media { struct TelemetrySample; }
 
 namespace dvr {
+
+namespace rec { class GyroTrack; class MetaJson; }
+
+// What reaches a recording besides its pictures, from any thread: the
+// readings, the FC's MSP responses, samples of registered tracks, and the
+// header's source. Each recorder owns one and hands it to its CameraTrack,
+// which takes everything in on the recorder's own thread, at each picture.
+// Times are this machine's CLOCK_MONOTONIC (rec_now_us()); the track puts
+// them on the MP4's timeline by the arrival of the pictures.
+//
+// Writing a track of your own (the HUD overlay, track 3):
+//   - once, before REC: h = inbox.add_track("mett", "application/vnd.fpvos.overlay",
+//     "fpvOS overlay"); every file a recording opens from then on has the track
+//     (between the GPMF track and the JSON one);
+//   - while recording: inbox.put_sample(h, bytes, rec_now_us(), dur_us, sync) -
+//     sync: a sync sample (one a reader may start at; stss in the plain file).
+//     A sample is written at its time (its own fragment while recording), and
+//     the gap to the next is the sample's in the plain file: give dur_us as the
+//     time it is meant to last (0: 1 tick).
+//   - recording(): whether a recording takes samples now (skip the work if not).
+uint64_t rec_now_us();
+class RecInbox {
+public:
+    // A data track every recording gets: sample entry "mett" (with mime) or
+    // "gpmd". Its handle, for put_sample. Before REC only: a file already
+    // open does not get it.
+    int add_track(const std::string& entry, const std::string& mime, const std::string& handler_name);
+    void put_sample(int handle, std::vector<uint8_t> bytes, uint64_t mono_us, uint32_t dur_us, bool sync);
+    // The readings now (the HUD's snapshot): track 4, change-only.
+    void put_readings(std::shared_ptr<const media::TelemetrySample> s, uint64_t mono_us);
+    // One MSP response from the FC (MspOsd's frame tap).
+    void put_msp(uint16_t cmd, const uint8_t* p, size_t n, uint64_t mono_us);
+    // The header's source: a JSON object (text) with what this receiver
+    // knows - build, settings, hud, air, imu...; asked once per file, on the
+    // recorder's thread. format, version, tracks, started and clock_valid are
+    // the track's own.
+    void set_header(std::function<std::string()> f);
+    bool recording() const { return recording_; }
+    void set_recording(bool on) { recording_ = on; }
+    // Counts the files opened (CameraTrack::open): a recording that goes on
+    // in a new file (a camera mode change) changes it, so a track writer can
+    // start that file with a sync sample.
+    uint32_t files() const { return files_; }
+    void file_opened() { files_++; }
+    uint64_t dropped() const;
+
+    struct Track { std::string entry, mime, handler; };
+    struct Sample { int handle; std::vector<uint8_t> bytes; uint64_t mono_us; uint32_t dur_us; bool sync; };
+    struct Readings { std::shared_ptr<const media::TelemetrySample> s; uint64_t mono_us; };
+    struct Msp { uint16_t cmd; std::vector<uint8_t> p; uint64_t mono_us; };
+    struct Taken {
+        std::vector<Sample> samples;
+        std::vector<Readings> readings;
+        std::vector<Msp> msp;
+    };
+    void take(Taken& out);                  // everything queued, in order of kind
+    std::vector<Track> tracks() const;
+    std::string header() const;
+private:
+    mutable std::mutex m_;
+    std::vector<Track> tracks_;
+    std::deque<Sample> samples_;
+    size_t sample_bytes_ = 0;
+    std::deque<Readings> readings_;
+    std::deque<Msp> msp_;
+    std::function<std::string()> header_;
+    uint64_t dropped_ = 0;
+    std::atomic<bool> recording_{false};
+    std::atomic<uint32_t> files_{0};
+};
 
 class CameraTrack {
 public:
@@ -39,6 +119,8 @@ public:
     // file's metadata comment ("" none). false: refused - nothing open (the
     // card refused the first write, or the track's init failed).
     bool open(DvrWriter* writer, int w, int h, bool fragmented, const std::string& comment = "");
+    // The data tracks' source (null: video only, as before). Before open().
+    void attach(std::shared_ptr<RecInbox> inbox) { inbox_ = std::move(inbox); }
     bool is_open() const;
     // Everything written out and the file made plain; the writer is the
     // caller's to finish after it. Closing a closed track does nothing.
@@ -52,7 +134,15 @@ public:
     bool write_sets();
     // One picture, d ticks of 90 kHz long: the muxer's status (MP4E_STATUS_
     // BAD_ARGUMENTS: refused, as before the stream's sets - not a failure).
-    int write_picture(const uint8_t* p, size_t n, int d);
+    // mono_us: when it arrived (rec_now_us(); 0 unknown) - the data tracks'
+    // times go by it. Its kestrel-air-IMU1 SEI go to the GPMF track, not
+    // into the file's picture.
+    int write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_us = 0);
+    // Where the open file's data tracks are (-1: none): the muxer's numbers
+    // (MP4 track_ID - 1).
+    int gyro_track() const { return gyro_id_; }
+    int meta_track() const { return meta_id_; }
+    uint64_t ticks() const { return ticks_; }   // the open file's video so far, 90 kHz
     static bool refused(int status);   // neither OK nor BAD_ARGUMENTS: the muxer failed
     uint64_t pictures() const { return pictures_; }   // the open file's, written
 
@@ -71,6 +161,19 @@ private:
     struct Mux;                    // the muxer and its track (minimp4)
     std::unique_ptr<Mux> mux_;
     uint64_t pictures_ = 0;
+    // The data tracks
+    void open_data_tracks();
+    void take_inbox();
+    void write_due(bool final);
+    uint64_t to_ticks(uint64_t mono_us) const;
+    std::shared_ptr<RecInbox> inbox_;
+    std::unique_ptr<rec::GyroTrack> gyro_;
+    std::unique_ptr<rec::MetaJson> meta_;
+    int gyro_id_ = -1, meta_id_ = -1;
+    std::vector<int> extra_ids_;     // the inbox's tracks, by handle
+    uint64_t ticks_ = 0;             // the video's end so far
+    uint64_t last_mono_ = 0, last_mono_ticks_ = 0;   // the newest picture's arrival and MP4 time
+    std::vector<uint8_t> strip_buf_;
 };
 
 }  // namespace dvr

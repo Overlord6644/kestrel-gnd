@@ -45,35 +45,50 @@ template <typename F> bool each_box(const uint8_t* b, size_t n, F f) {
     return o == n;
 }
 
-struct Sample { uint64_t off; uint32_t size, duration; bool sync; };
+struct Sample { uint64_t off; uint32_t size, duration; bool sync; uint32_t track = 0; uint64_t time = 0; bool timed = false; };
 
 // sample_is_non_sync_sample, in a sample's flags
 constexpr uint32_t kNonSync = 0x00010000;
 
 struct Trex { uint32_t duration = 0, size = 0, flags = 0; };
+// Each track's trex, by track_ID (the DVR's are all zeros).
+using Trexes = std::vector<std::pair<uint32_t, Trex>>;
+Trex trex_of(const Trexes& t, uint32_t id) {
+    for (const auto& e : t) if (e.first == id) return e.second;
+    return t.empty() ? Trex{} : t.front().second;
+}
 
 // A run holds no more samples than this (the DVR writes one a fragment).
 constexpr uint32_t kMaxRunSamples = 1u << 20;
 
 // The samples of one moof at file offset `at` in a file of file_size bytes,
 // appended to `out`; false if it holds anything this cannot place.
-bool read_moof(const uint8_t* b, size_t n, uint64_t at, uint64_t file_size, const Trex& trex,
+bool read_moof(const uint8_t* b, size_t n, uint64_t at, uint64_t file_size, const Trexes& trexes,
                std::vector<Sample>& out) {
     bool ok = true, any = false;
     each_box(b, n, [&](const std::string& type, const uint8_t* b, size_t n) {
         if (type != "traf") return;
         uint64_t base = at;                    // default-base-is-moof, or the first traf's default
-        Trex def = trex;
+        Trex def = trex_of(trexes, 0);
+        uint32_t track = 0;
+        uint64_t time = 0;
+        bool timed = false;
         each_box(b, n, [&](const std::string& type, const uint8_t* b, size_t n) {
             if (n < 8) { ok = false; return; }
             const uint32_t flags = be32(b) & 0xffffff;
             if (type == "tfhd") {
+                track = be32(b + 4);
+                def = trex_of(trexes, track);
                 size_t f = 8;
                 if (flags & 0x01) { if (f + 8 > n) { ok = false; return; } base = be64(b + f); f += 8; }
                 if (flags & 0x02) f += 4;
                 if (flags & 0x08) { if (f + 4 > n) { ok = false; return; } def.duration = be32(b + f); f += 4; }
                 if (flags & 0x10) { if (f + 4 > n) { ok = false; return; } def.size = be32(b + f); f += 4; }
                 if (flags & 0x20) { if (f + 4 > n) { ok = false; return; } def.flags = be32(b + f); f += 4; }
+            } else if (type == "tfdt") {
+                // the fragment's decode time: a metadata track's samples have gaps
+                time = b[0] == 1 && n >= 12 ? be64(b + 4) : be32(b + 4);
+                timed = true;
             } else if (type == "trun") {
                 const uint32_t count = be32(b + 4);
                 size_t f = 8;
@@ -92,13 +107,14 @@ bool read_moof(const uint8_t* b, size_t n, uint64_t at, uint64_t file_size, cons
                     return;
                 }
                 for (uint32_t i = 0; i < count; i++) {
-                    Sample s{off, def.size, def.duration, false};
+                    Sample s{off, def.size, def.duration, false, track, time, timed && i == 0};
                     uint32_t sflags = (i == 0 && (flags & 0x004)) ? first_flags : def.flags;
                     if (flags & 0x100) { if (f + 4 > n) { ok = false; return; } s.duration = be32(b + f); f += 4; }
                     if (flags & 0x200) { if (f + 4 > n) { ok = false; return; } s.size = be32(b + f); f += 4; }
                     if (flags & 0x400) { if (f + 4 > n) { ok = false; return; } sflags = be32(b + f); f += 4; }
                     if (flags & 0x800) f += 4;     // composition offsets: the DVR writes none
                     s.sync = !(sflags & kNonSync);
+                    time += s.duration;
                     out.push_back(s);
                     off += s.size;
                     any = true;
@@ -177,41 +193,97 @@ void set_duration(Bytes& body, size_t v0, size_t v1, uint64_t d) {
     else if (v0 + 4 <= body.size()) put32(&body[v0], (uint32_t)std::min<uint64_t>(d, 0xffffffffu));
 }
 
+// One track's samples made gapless, as the plain index has them: a gap
+// before a sample (its fragment's tfdt later than the end of the one before)
+// goes into the duration of the one before; the time before the first is
+// returned, for an empty edit. Its last sample lasts to `end` (the video's),
+// if that is later.
+uint64_t close_gaps(std::vector<Sample>& s, uint64_t end) {
+    if (s.empty()) return 0;
+    const uint64_t first = s.front().timed ? s.front().time : 0;
+    uint64_t t = first;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (i && s[i].timed && s[i].time > t) {
+            s[i - 1].duration += (uint32_t)(s[i].time - t);
+            t = s[i].time;
+        }
+        t += s[i].duration;
+    }
+    if (end > t) s.back().duration += (uint32_t)(end - t);
+    return first;
+}
+
 // The plain moov: the fragmented one without mvex, with its durations and
-// its sample table filled in. Empty if it does not have the one track the
-// DVR writes.
-Bytes plain_moov(const uint8_t* m, size_t n, const std::vector<Sample>& s) {
-    uint32_t movie_scale = 0, media_scale = 0;
-    int traks = 0;
+// each track's sample table filled in; a track with no sample left out.
+// Empty if it is not one the DVR writes. The first track is the video: the
+// movie's length is its, and the metadata tracks' last samples reach it.
+Bytes plain_moov(const uint8_t* m, size_t n, const std::vector<Sample>& all) {
+    uint32_t movie_scale = 0;
+    std::vector<uint32_t> ids, scales;          // each trak's track_ID and media timescale, in order
     each_box(m, n, [&](const std::string& t, const uint8_t* b, size_t n) {
         if (t == "mvhd" && n >= 24) movie_scale = b[0] == 1 ? be32(b + 20) : be32(b + 12);
         if (t != "trak") return;
-        traks++;
+        uint32_t id = 0, scale = 0;
         each_box(b, n, [&](const std::string& t, const uint8_t* b, size_t n) {
+            if (t == "tkhd" && n >= 24) id = b[0] == 1 ? be32(b + 20) : be32(b + 12);
             if (t != "mdia") return;
             each_box(b, n, [&](const std::string& t, const uint8_t* b, size_t n) {
-                if (t == "mdhd" && n >= 24) media_scale = b[0] == 1 ? be32(b + 20) : be32(b + 12);
+                if (t == "mdhd" && n >= 24) scale = b[0] == 1 ? be32(b + 20) : be32(b + 12);
             });
         });
+        ids.push_back(id);
+        scales.push_back(scale);
     });
-    if (traks != 1 || !movie_scale || !media_scale) return {};
-    uint64_t media = 0;
-    for (const Sample& x : s) media += x.duration;
-    const uint64_t movie = media * movie_scale / media_scale;
+    if (ids.empty() || !movie_scale) return {};
+    for (uint32_t sc : scales) if (!sc) return {};
+    // The samples by track; a moov of one track takes every sample (an
+    // older file's fragments may name it differently).
+    std::vector<std::vector<Sample>> per(ids.size());
+    for (const Sample& x : all) {
+        size_t k = 0;
+        if (ids.size() > 1) {
+            while (k < ids.size() && ids[k] != x.track) k++;
+            if (k == ids.size()) continue;
+        }
+        per[k].push_back(x);
+    }
+    if (per[0].empty()) return {};
+    uint64_t video = 0;
+    for (const Sample& x : per[0]) video += x.duration;
+    std::vector<uint64_t> lead(ids.size(), 0), media(ids.size(), 0);
+    for (size_t k = 1; k < ids.size(); k++) {
+        lead[k] = close_gaps(per[k], video * scales[k] / scales[0]);
+        for (const Sample& x : per[k]) media[k] += x.duration;
+    }
+    media[0] = video;
+    const uint64_t movie = video * movie_scale / scales[0];
 
     bool ok = true;
+    size_t trak = 0;                            // the trak being rebuilt
     // A container's children, each kept, dropped or rebuilt.
     std::function<Bytes(const uint8_t*, size_t)> rebuild = [&](const uint8_t* b, size_t n) {
         Bytes out;
-        bool have_stsd = false;
-        Bytes stsd;
         each_box(b, n, [&](const std::string& t, const uint8_t* cb, size_t cn) {
             Bytes body(cb, cb + cn);
             if (t == "mvex") return;                                   // no fragments any more
-            if (t == "trak" || t == "mdia" || t == "minf") {
+            if (t == "trak") {
+                const size_t k = trak++;
+                if (per[k].empty()) return;                            // nothing in it: not in the file
+                const size_t keep = trak;
+                trak = k;
+                body = rebuild(cb, cn);
+                trak = keep;
+                Bytes bx = box("trak", body);
+                out.insert(out.end(), bx.begin(), bx.end());
+                return;
+            }
+            const size_t k = trak;
+            const uint64_t tmovie = (lead[k] + media[k]) * movie_scale / scales[k];
+            if (t == "mdia" || t == "minf") {
                 body = rebuild(cb, cn);
             } else if (t == "stbl") {
-                body.clear();
+                Bytes stsd;
+                bool have_stsd = false;
                 each_box(cb, cn, [&](const std::string& t, const uint8_t* sb, size_t sn) {
                     if (t == "stsd") { stsd.assign(sb, sb + sn); have_stsd = true; }
                 });
@@ -223,16 +295,25 @@ Bytes plain_moov(const uint8_t* m, size_t n, const std::vector<Sample>& s) {
                     if (size >= 8 && i - 4 + size <= stsd.size()) fix_hvcc(&stsd[i + 4], size - 8);
                     break;
                 }
-                body = plain_stbl(stsd, s);
+                body = plain_stbl(stsd, per[k]);
             } else if (t == "mvhd") {
                 set_duration(body, 16, 24, movie);
             } else if (t == "tkhd") {
-                set_duration(body, 20, 28, movie);
+                set_duration(body, 20, 28, k ? tmovie : movie);
             } else if (t == "mdhd") {
-                set_duration(body, 16, 24, media);
+                set_duration(body, 16, 24, media[k]);
             }
             Bytes bx = box(t.c_str(), body);
             out.insert(out.end(), bx.begin(), bx.end());
+            // A metadata track's first sample later than 0: an empty edit first.
+            if (t == "tkhd" && k && lead[k]) {
+                Bytes elst{0, 0, 0, 0};
+                add32(elst, 2);
+                add32(elst, (uint32_t)(lead[k] * movie_scale / scales[k])); add32(elst, 0xffffffffu); add32(elst, 0x10000);
+                add32(elst, (uint32_t)(media[k] * movie_scale / scales[k])); add32(elst, 0); add32(elst, 0x10000);
+                Bytes e = box("edts", box("elst", elst));
+                out.insert(out.end(), e.begin(), e.end());
+            }
         });
         return out;
     };
@@ -275,12 +356,12 @@ bool dvr_finalize_fragmented(const std::string& path) {
         Bytes moov(moov_size - 8);
         if (!pread_all(fd, moov.data(), moov.size(), moov_pos + 8)) break;
         bool fragmented = false;
-        Trex trex;
+        Trexes trex;
         each_box(moov.data(), moov.size(), [&](const std::string& t, const uint8_t* b, size_t n) {
             if (t != "mvex") return;
             fragmented = true;
             each_box(b, n, [&](const std::string& t, const uint8_t* b, size_t n) {
-                if (t == "trex" && n >= 24) { trex.duration = be32(b + 12); trex.size = be32(b + 16); trex.flags = be32(b + 20); }
+                if (t == "trex" && n >= 24) trex.push_back({be32(b + 4), Trex{be32(b + 12), be32(b + 16), be32(b + 20)}});
             });
         });
         if (!fragmented) break;
@@ -347,7 +428,9 @@ bool dvr_finalize_fragmented(const std::string& path) {
         if (!pwrite_all(fd, mdat, sizeof(mdat), first_moof) || !pwrite_all(fd, free_type, 4, moov_pos + 4)) break;
         fsync(fd);
 
-        printf("DVR: finalized %s, which was left fragmented - %zu pictures%s\n", path.c_str(), samples.size(),
+        size_t pictures = 0;
+        for (const Sample& x : samples) pictures += x.track == samples.front().track;
+        printf("DVR: finalized %s, which was left fragmented - %zu pictures%s\n", path.c_str(), pictures,
                cut ? ", the last, cut off, dropped" : "");
         done = true;
     } while (false);

@@ -2,11 +2,99 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <ctime>
 
+#include "dvr/dvr_library.hpp"
+#include "dvr/rec_tracks.hpp"
 #include "dvr/writer.hpp"
+#include "system/recorded_telemetry.hpp"
 #include "third_party/minimp4.h"
+#include "third_party/nlohmann/json.hpp"
 
 namespace dvr {
+
+uint64_t rec_now_us() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
+}
+
+// ---- RecInbox ---------------------------------------------------------------------------
+
+namespace {
+constexpr size_t kMaxSampleBytes = 16u << 20;   // queued for the recorder's thread, at most
+constexpr size_t kMaxReadings = 256;
+constexpr size_t kMaxMsp = 4096;
+}
+
+int RecInbox::add_track(const std::string& entry, const std::string& mime, const std::string& handler_name) {
+    std::lock_guard<std::mutex> l(m_);
+    if (entry.size() != 4) return -1;
+    tracks_.push_back({entry, mime, handler_name});
+    return int(tracks_.size()) - 1;
+}
+
+void RecInbox::put_sample(int handle, std::vector<uint8_t> bytes, uint64_t mono_us, uint32_t dur_us, bool sync) {
+    if (!recording_) return;
+    std::lock_guard<std::mutex> l(m_);
+    if (handle < 0 || handle >= int(tracks_.size()) || sample_bytes_ + bytes.size() > kMaxSampleBytes) {
+        dropped_++;
+        return;
+    }
+    sample_bytes_ += bytes.size();
+    samples_.push_back({handle, std::move(bytes), mono_us, dur_us, sync});
+}
+
+void RecInbox::put_readings(std::shared_ptr<const media::TelemetrySample> s, uint64_t mono_us) {
+    if (!recording_ || !s) return;
+    std::lock_guard<std::mutex> l(m_);
+    if (readings_.size() >= kMaxReadings) readings_.pop_front();   // the newest are what count
+    readings_.push_back({std::move(s), mono_us});
+}
+
+void RecInbox::put_msp(uint16_t cmd, const uint8_t* p, size_t n, uint64_t mono_us) {
+    if (!recording_) return;
+    std::lock_guard<std::mutex> l(m_);
+    if (msp_.size() >= kMaxMsp) { dropped_++; return; }
+    msp_.push_back({cmd, std::vector<uint8_t>(p, p + n), mono_us});
+}
+
+void RecInbox::set_header(std::function<std::string()> f) {
+    std::lock_guard<std::mutex> l(m_);
+    header_ = std::move(f);
+}
+
+uint64_t RecInbox::dropped() const {
+    std::lock_guard<std::mutex> l(m_);
+    return dropped_;
+}
+
+void RecInbox::take(Taken& out) {
+    std::lock_guard<std::mutex> l(m_);
+    out.samples.assign(std::make_move_iterator(samples_.begin()), std::make_move_iterator(samples_.end()));
+    out.readings.assign(std::make_move_iterator(readings_.begin()), std::make_move_iterator(readings_.end()));
+    out.msp.assign(std::make_move_iterator(msp_.begin()), std::make_move_iterator(msp_.end()));
+    samples_.clear();
+    readings_.clear();
+    msp_.clear();
+    sample_bytes_ = 0;
+}
+
+std::vector<RecInbox::Track> RecInbox::tracks() const {
+    std::lock_guard<std::mutex> l(m_);
+    return tracks_;
+}
+
+std::string RecInbox::header() const {
+    std::function<std::string()> f;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        f = header_;
+    }
+    return f ? f() : std::string();
+}
+
+// ---- CameraTrack ------------------------------------------------------------------------
 
 struct CameraTrack::Mux {
     MP4E_mux_t* mux = nullptr;
@@ -26,6 +114,7 @@ bool CameraTrack::open(DvrWriter* writer, int w, int h, bool fragmented, const s
     close();
     pictures_ = 0;
     params_.new_file();
+    if (inbox_) inbox_->file_opened();
     stream_size(w, h);
     auto m = std::make_unique<Mux>();
     m->mux = MP4E_open(0 /*sequential_mode*/, fragmented ? 1 : 0, writer,
@@ -43,14 +132,147 @@ bool CameraTrack::open(DvrWriter* writer, int w, int h, bool fragmented, const s
         return false;
     }
     mux_ = std::move(m);
+    ticks_ = last_mono_ = last_mono_ticks_ = 0;
+    open_data_tracks();
     return true;
+}
+
+// The data tracks, after the video (track 1): the GPMF (2), the inbox's own
+// (the overlay, 3), the JSON metadata (4) - and its header at t = 0. Every
+// track must be in the moov, which goes out with the first picture; the
+// GPMF track stays empty without an air unit that sends its IMU, and an
+// empty track is not in the file once it is made plain.
+void CameraTrack::open_data_tracks() {
+    gyro_.reset();
+    meta_.reset();
+    gyro_id_ = meta_id_ = -1;
+    extra_ids_.clear();
+    if (!inbox_) return;
+    MP4E_mux_t* mux = mux_->mux;
+    gyro_id_ = MP4E_add_meta_track(mux, 90000, "gpmd", nullptr, "fpvOS GPMF");
+    if (gyro_id_ >= 0) gyro_ = std::make_unique<rec::GyroTrack>();
+    nlohmann::json tracks = {{"video", 1}, {"gpmf", gyro_id_ >= 0 ? nlohmann::json(gyro_id_ + 1) : nlohmann::json()},
+                             {"overlay", nullptr}};
+    for (const RecInbox::Track& t : inbox_->tracks()) {
+        const int id = MP4E_add_meta_track(mux, 90000, t.entry.c_str(), t.mime.c_str(), t.handler.c_str());
+        extra_ids_.push_back(id);
+        if (id < 0) continue;
+        if (t.mime == rec::kOverlayMime) tracks["overlay"] = id + 1;
+        else tracks["other"][t.mime.empty() ? t.entry : t.mime] = id + 1;
+    }
+    meta_id_ = MP4E_add_meta_track(mux, 90000, "mett", rec::kMetaMime, "fpvOS meta");
+    if (meta_id_ < 0) return;
+    meta_ = std::make_unique<rec::MetaJson>();
+    tracks["meta"] = meta_id_ + 1;
+
+    nlohmann::json h = nlohmann::json::object();
+    const std::string given = inbox_->header();
+    if (!given.empty()) {
+        try {
+            h = nlohmann::json::parse(given);
+        } catch (const std::exception& e) {
+            printf("DVR: recording header not taken: %s\n", e.what());
+        }
+        if (!h.is_object()) h = nlohmann::json::object();
+    }
+    nlohmann::json out = {{"format", "fpvos.recording"}, {"version", 1}};
+    const std::time_t wall = std::time(nullptr);
+    const bool clock_valid = !dvr_lib::clock_unset(int64_t(wall));
+    if (clock_valid) {
+        std::tm tm{};
+        localtime_r(&wall, &tm);
+        char iso[40];
+        strftime(iso, sizeof iso, "%Y-%m-%dT%H:%M:%S%z", &tm);
+        out["started"] = iso;
+    } else {
+        out["started"] = nullptr;
+    }
+    out["clock_valid"] = clock_valid;
+    for (auto it = h.begin(); it != h.end(); ++it)
+        if (!out.contains(it.key())) out[it.key()] = it.value();
+    out["tracks"] = tracks;
+    // The camera angle turns the gyro's axes with the picture.
+    int angle = 0;
+    for (const char* k : {"air", "imu"}) {
+        const auto o = out.find(k);
+        if (o != out.end() && o->is_object()) {
+            const auto a = o->find("camera_angle");
+            if (a != o->end() && a->is_number()) angle = a->get<int>();
+        }
+    }
+    if (gyro_) gyro_->set_camera_angle(angle);
+    const std::string j = out.dump();
+    MP4E_put_sample_at(mux, meta_id_, j.data(), int(j.size()), 0, 1, MP4E_SAMPLE_RANDOM_ACCESS);
+    meta_->header_written();
+}
+
+uint64_t CameraTrack::to_ticks(uint64_t mono_us) const {
+    if (!mono_us || !last_mono_) return ticks_;
+    if (mono_us >= last_mono_) return last_mono_ticks_ + (mono_us - last_mono_) * 9 / 100;
+    const uint64_t back = (last_mono_ - mono_us) * 9 / 100;
+    return back > last_mono_ticks_ ? 0 : last_mono_ticks_ - back;
+}
+
+// The inbox's readings, MSP and samples, on the timeline. A readings
+// snapshot first lets what is due before it go out: a sample holds the
+// readings up to its own time, none later.
+void CameraTrack::take_inbox() {
+    if (!inbox_ || !mux_) return;
+    RecInbox::Taken in;
+    inbox_->take(in);
+    MP4E_mux_t* mux = mux_->mux;
+    for (const auto& m : in.msp)
+        if (meta_) meta_->msp(to_ticks(m.mono_us) * 100 / 9, m.cmd, m.p.data(), m.p.size());
+    for (const auto& r : in.readings) {
+        if (!meta_) break;
+        // no later than the video so far: a sample past the end of the file
+        // would make its track the longer
+        const uint64_t t = std::min(to_ticks(r.mono_us), ticks_ ? ticks_ - 1 : 0);
+        std::string j;
+        uint64_t at = 0;
+        if (meta_->take(t, j, at))
+            MP4E_put_sample_at(mux, meta_id_, j.data(), int(j.size()), at, 1, MP4E_SAMPLE_RANDOM_ACCESS);
+        meta_->readings(t, *r.s);
+    }
+    for (const auto& s : in.samples) {
+        if (s.handle < 0 || s.handle >= int(extra_ids_.size()) || extra_ids_[s.handle] < 0) continue;
+        const int dur = std::max(1, int(uint64_t(s.dur_us) * 9 / 100));
+        MP4E_put_sample_at(mux, extra_ids_[s.handle], s.bytes.data(), int(s.bytes.size()), to_ticks(s.mono_us), dur,
+                           s.sync ? MP4E_SAMPLE_RANDOM_ACCESS : MP4E_SAMPLE_DEFAULT);
+    }
+}
+
+// The GPMF seconds and JSON samples the video has reached; final: all of it.
+void CameraTrack::write_due(bool final) {
+    if (!mux_) return;
+    MP4E_mux_t* mux = mux_->mux;
+    if (gyro_) {
+        std::vector<uint8_t> g;
+        uint64_t start = 0;
+        int dur = 0;
+        while (gyro_->take(ticks_, final, g, start, dur))
+            MP4E_put_sample_at(mux, gyro_id_, g.data(), int(g.size()), start, dur, MP4E_SAMPLE_RANDOM_ACCESS);
+    }
+    if (meta_) {
+        std::string j;
+        uint64_t at = 0;
+        if (meta_->take(final ? UINT64_MAX : ticks_, j, at, final && ticks_ ? ticks_ - 1 : UINT64_MAX))
+            MP4E_put_sample_at(mux, meta_id_, j.data(), int(j.size()), at, 1, MP4E_SAMPLE_RANDOM_ACCESS);
+    }
 }
 
 void CameraTrack::close() {
     if (!mux_) return;
+    if (pictures_) {
+        take_inbox();
+        write_due(true);
+    }
     MP4E_close(mux_->mux);
     mp4_h26x_write_close(&mux_->video);
     mux_.reset();
+    gyro_.reset();
+    meta_.reset();
+    gyro_id_ = meta_id_ = -1;
 }
 
 bool CameraTrack::write_sets() {
@@ -71,10 +293,24 @@ bool CameraTrack::write_sets() {
     return ok;
 }
 
-int CameraTrack::write_picture(const uint8_t* p, size_t n, int d) {
+int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_us) {
     if (!mux_) return MP4E_STATUS_BAD_ARGUMENTS;
+    // The air unit's IMU leaves the picture for the GPMF track (the format's
+    // track 2); a recording without the data tracks keeps it as it came.
+    std::vector<rec::ImuMsg> imu;
+    if (gyro_ && hevc_ && rec::strip_imu_sei(p, n, strip_buf_, imu)) {
+        p = strip_buf_.data();
+        n = strip_buf_.size();
+    }
     const int rc = mp4_h26x_write_nal(&mux_->video, p, int(n), d);
-    if (rc == MP4E_STATUS_OK) ++pictures_;
+    if (rc != MP4E_STATUS_OK) return rc;
+    ++pictures_;
+    if (!inbox_) return rc;
+    if (gyro_ && !imu.empty()) gyro_->add(imu, ticks_);
+    if (mono_us) { last_mono_ = mono_us; last_mono_ticks_ = ticks_; }
+    ticks_ += uint64_t(d > 0 ? d : nominal_);
+    take_inbox();
+    write_due(false);
     return rc;
 }
 

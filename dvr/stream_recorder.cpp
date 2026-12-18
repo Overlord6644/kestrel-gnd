@@ -41,6 +41,7 @@ StreamRecorder::~StreamRecorder() {
 }
 StreamRecorder::State StreamRecorder::state() const {std::lock_guard<std::mutex> lock(mutex_);auto s=state_;s.telemetry_error=telemetry_.error();if(!s.recording && telemetry_.pending())s.finishing=true;return s;}
 void StreamRecorder::set_telemetry(std::shared_ptr<const media::TelemetrySample> sample) {
+    inbox_->put_readings(sample,rec_now_us());
     std::lock_guard<std::mutex> lock(mutex_);latest_telemetry_=std::move(sample);
 }
 void StreamRecorder::toggle() {
@@ -65,7 +66,7 @@ void StreamRecorder::enqueue(Item item) {
         state_.error="Recording storage cannot keep up";
         requested_=false; Item stop;stop.kind=Item::Stop;queue_.push_back(std::move(stop));wake_.notify_one();return;
     }
-    if(item.kind==Item::Frame)item.telemetry=latest_telemetry_;
+    if(item.kind==Item::Frame){item.telemetry=latest_telemetry_;item.rx=rec_now_us();}
     queued_+=item.size();queue_.push_back(std::move(item));wake_.notify_one();
 }
 void StreamRecorder::set_parameter_sets(const std::vector<std::vector<uint8_t>>& ps) {Item i;i.kind=Item::Params;i.params=ps;enqueue(std::move(i));}
@@ -82,6 +83,9 @@ void StreamRecorder::run() {
     // under the file's pictures (a new camera mode) closes it, and the
     // recording goes on in a new one (gehee/fpvOS#35).
     CameraTrack track(codec_==VideoCodec::H265,fps_);
+    // The unified recording's data tracks: the IMU SEI to GPMF, the JSON
+    // metadata, registered tracks (dvr/camera_track.hpp).
+    track.attach(inbox_);
     auto& params=track.params();
     // frames: the recording's pictures (state_.frames), across its files;
     // file_frames: the open file's.
@@ -118,8 +122,11 @@ void StreamRecorder::run() {
         const Item h=std::move(held);
         held=Item();
         const int d=track.duration(h.us,next_us);
-        const int rc=track.write_picture(h.bytes(),h.size(),d);
+        const int rc=track.write_picture(h.bytes(),h.size(),d,h.rx);
         if(rc!=MP4E_STATUS_OK && rc!=MP4E_STATUS_BAD_ARGUMENTS) throw std::runtime_error("Recording write failed");
+        // TODO(overlay track): the sidecar goes once track 3 records the HUD
+        // as pixels - the JSON track (4) already has the readings; only the
+        // AR9311's playback HUD (hud_v1, grid, motion.*) still reads it.
         if(rc==MP4E_STATUS_OK){telemetry_.append(ticks*1000000/90000,h.telemetry);ticks+=d;}
         else {--file_frames;std::lock_guard<std::mutex> lock(mutex_);state_.frames=--frames;++state_.dropped;}
     };
@@ -155,6 +162,7 @@ void StreamRecorder::run() {
     };
     auto close=[&] {
         set_active(std::string());
+        inbox_->set_recording(false);
         {std::lock_guard<std::mutex> lock(mutex_);state_.recording=false;state_.finishing=fd>=0;}
         finish_file();
         {std::lock_guard<std::mutex> lock(mutex_);state_.finishing=false;}
@@ -258,6 +266,7 @@ void StreamRecorder::run() {
             if(item.kind==Item::Start) {
                 close(); frames=0;
                 {std::lock_guard<std::mutex> lock(mutex_);state_.error.clear();state_.frames=state_.dropped=0;}
+                inbox_->set_recording(true);
                 open_file(std::string());
                 {std::lock_guard<std::mutex> lock(mutex_);state_.recording=true;}
                 continue;

@@ -194,6 +194,9 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     menu_capture_=lv_obj_create(capture_screen_);lv_obj_remove_style_all(menu_capture_);
     lv_obj_remove_flag(menu_capture_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(menu_capture_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    overlay_capture_=lv_obj_create(capture_screen_);lv_obj_remove_style_all(overlay_capture_);
+    lv_obj_remove_flag(overlay_capture_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(overlay_capture_,draw_event,LV_EVENT_DRAW_MAIN,this);
     apply_scale();
 }
 float View::fit(const std::string& text, float px, float width) const {
@@ -252,6 +255,11 @@ void View::apply_scale() {
     text_.unkeep_all(); picker_warmed_ = false; warmed_for_.clear();
     gallery_signature_.clear();
     lv_obj_invalidate(screen_);
+}
+void View::draw_clock(lv_layer_t* layer) {
+    const float u=unit(), size=24.0f*u;
+    const float x=(width_-text_.canvas_advance(clock_text_,size))/2;
+    text_.canvas(layer,clock_text_,x,36.0f*u,size,false,hud_theme_at(model_.theme).text,.9f);
 }
 View::~View() { drop_scaled(true); for(auto& [name,p]:thumbnails_) set_picture(p,nullptr); set_picture(live_picture_,nullptr); set_picture(stats_tile_live_,nullptr); lv_obj_delete(capture_screen_);lv_obj_clean(screen_); drop_menu_snapshot(); }
 void View::draw_edge(lv_layer_t* layer, int side) {
@@ -432,10 +440,10 @@ void View::draw_event(lv_event_t* e) {
     else if (target == self->picker_) self->draw_picker(layer);
     else if (target == self->channel_) self->draw_channel(layer);
     else if (target == self->status_) self->draw_status(layer);
-    else if (target == self->clock_) {
-        const float u=self->unit(), size=24.0f*u;
-        const float x=(self->width_-self->text_.canvas_advance(self->clock_text_,size))/2;
-        self->text_.canvas(layer,self->clock_text_,x,36.0f*u,size,false,hud_theme_at(self->model_.theme).text,.9f);
+    else if (target == self->clock_) self->draw_clock(layer);
+    else if (target == self->overlay_capture_) {
+        if (self->overlay_drawing_ == 1) self->bf_.draw(layer);
+        else if (self->overlay_drawing_ == 2) self->draw_clock(layer);
     }
     else if (target == self->prompt_object_) self->draw_prompt(layer);
     else if(target==self->bf_object_) self->bf_.draw(layer);
@@ -499,6 +507,9 @@ bool View::hud_drawn_at(size_t i) const {
     return !lv_obj_has_flag(hud_objects_[i], LV_OBJ_FLAG_HIDDEN) && hud_->image(i) && model_.hud_visible() &&
            !(menu_progress_ > 0 && ((role == hud_ipc::Role::LeftWing && active_menu_side_ == 0) ||
                                     (role == hud_ipc::Role::RightWing && active_menu_side_ == 1)));
+}
+bool View::hud_recorded_at(size_t i) const {
+    return !lv_obj_has_flag(hud_objects_[i], LV_OBJ_FLAG_HIDDEN) && hud_->image(i) && model_.hud_visible();
 }
 void View::draw_idle(lv_layer_t* layer) {
     idle_.draw(layer, model_, now_);
@@ -1516,5 +1527,6 @@ void View::update(uint64_t now) {
     update_library(now);
     update_stats(now);
     plan_solid_ground();
+    capture_overlay();
 }
 } // namespace kestrel_ui

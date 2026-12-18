@@ -147,6 +147,11 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         int   read_timeouts = 0;
         bool  link_reported = false;
     public:
+        // The sensor's readout and exposure as the air unit's info says them
+        // (KA_MSG_INFO "readout", "exposure"; us, 0: not said): for the
+        // recordings' header. Any thread.
+        uint32_t air_readout_us() const { return air_readout_us_.load(); }
+        uint32_t air_exposure_us() const { return air_exposure_us_.load(); }
         // What it was made with (Ar8030Config, radio/ar8030_config.hpp), then
         // its own: the commands and its threads change them.
         unsigned freq_khz;

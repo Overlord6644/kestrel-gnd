@@ -4,6 +4,12 @@ if(KESTREL_TESTS)
     add_executable(stream_recorder_test tools/test/stream_recorder_test.cpp)
     target_link_libraries(stream_recorder_test PRIVATE kg_dvr)
     add_test(NAME stream_recorder COMMAND stream_recorder_test)
+    add_executable(rec_unified_test tools/test/rec_unified_test.cpp)
+    target_link_libraries(rec_unified_test PRIVATE kg_dvr)
+    add_test(NAME rec_unified COMMAND rec_unified_test)
+    add_executable(overlay_recording_test tools/test/overlay_recording_test.cpp)
+    target_link_libraries(overlay_recording_test PRIVATE kg_dvr kg_ui)
+    add_test(NAME overlay_recording COMMAND overlay_recording_test)
     enable_testing()
 endif()
 include_directories("${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}")
@@ -43,13 +49,18 @@ include(ui/sources.cmake)
 kestrel_ui_library()
 kestrel_ui_tests()
 add_subdirectory(ui_lvgl)
-add_library(kg_dvr STATIC dvr/telemetry_track.cpp dvr/thumbnails.cpp dvr/stream_recorder.cpp dvr/camera_track.cpp dvr/stream_player.cpp dvr/dvr_sink.cpp dvr/hevc_repair.cpp dvr/writer.cpp dvr/mp4.cpp dvr/dvr_library.cpp
+add_library(kg_dvr STATIC dvr/telemetry_track.cpp dvr/thumbnails.cpp dvr/stream_recorder.cpp dvr/camera_track.cpp dvr/rec_tracks.cpp dvr/stream_player.cpp dvr/dvr_sink.cpp dvr/hevc_repair.cpp dvr/writer.cpp dvr/mp4.cpp dvr/dvr_library.cpp
     dvr/dvr_recover.cpp)
 target_link_libraries(kg_dvr PUBLIC kg_base)
 # The web server every receiver runs (the recordings over HTTP, for the fpvOS
 # Companion), as the VRX Pro's build makes it.
 add_library(kg_httpd STATIC httpd/server.cpp)
 target_link_libraries(kg_httpd PUBLIC kg_dvr)
+# The overlay test replays a recording's HUD (--flight) with the DVR's reader.
+if(TARGET lvgl_overlay_test)
+    target_link_libraries(lvgl_overlay_test PRIVATE kg_dvr)
+    target_compile_definitions(lvgl_overlay_test PRIVATE KESTREL_OVERLAY_FLIGHT=1)
+endif()
 add_executable(kestrel-gnd app/ascent_main.cpp app/ascent_stats.cpp app/ascent_controls.cpp radio/bb_sdk_shim.cpp)
 target_link_libraries(kestrel-gnd PRIVATE kg_platform kg_radio kg_lvgl_view kg_dvr kg_httpd kg_msp kg_version)
 # The native ar_libre API is intentionally linked, including optional fast-path

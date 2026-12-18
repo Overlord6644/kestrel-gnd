@@ -1,4 +1,6 @@
 #include "app/wiring.hpp"
+#include "app/overlay_recording.hpp"
+#include "app/recording_header.hpp"
 
 #include "analog/receiver.hpp"
 #include "dvr/dvr_sink.hpp"
@@ -9,6 +11,7 @@
 #include "radio/bb_watchdog.hpp"
 #include "radio/model.hpp"
 
+#include <chrono>
 #include <thread>
 #include <unistd.h>
 
@@ -40,7 +43,34 @@ void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
         auto imu = std::make_unique<motion::ImuReader>(model.imu());
         DvrSink dvr_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
         link->add_video_sink(&dvr_sink);
+        // The unified recording (dvr/camera_track.hpp): each camera file's JSON
+        // header, the same call as the AR9311s' (app/ascent_main.cpp).
+        app::set_recording_header(DvrRecorder::instance().inbox(), settings, model, "vrx_pro", *link);
+        // (The FC's raw MSP: the OSD's own tap, hud/osd.cpp.)
+        // The HUD overlay track (app/overlay_recording.hpp), the same as the
+        // AR9311s': the OSD's layers into each camera file. Its OSD takes a new
+        // encoder from any thread, so a thread of its own looks for REC; the
+        // queue holds a 1080p sync sample's pixels twice over (rec-overlay's
+        // measure: 7.4 MB at worst).
+        std::unique_ptr<app::OverlayRecording<OSD>> overlay;
+        std::atomic<bool> overlay_quit{false};
+        std::thread overlay_thread;
+        if (osd) {
+            overlay::Encoder::Options opt;
+            opt.queue_bytes = 8u << 20;
+            overlay = std::make_unique<app::OverlayRecording<OSD>>(DvrRecorder::instance().inbox(), *osd, opt);
+            overlay_thread = std::thread([&] {
+                while (!overlay_quit && !hd_stop) {
+                    overlay->tick();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            });
+        }
         link->run();
+        overlay_quit = true;
+        if (overlay_thread.joinable()) overlay_thread.join();
+        overlay.reset();
+        app::clear_recording_header(DvrRecorder::instance().inbox());   // before the link goes
         // Stopped: its threads joined (the destructor), then its readers here let go.
         link.reset();
         imu.reset();

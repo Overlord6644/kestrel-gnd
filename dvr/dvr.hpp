@@ -103,6 +103,7 @@ class DVR {
             std::shared_ptr<std::vector<uint8_t>> data;
             bus::PictureRef pic;
             uint64_t us;
+            uint64_t rx = 0;   // when it was queued, CLOCK_MONOTONIC (dvr::rec_now_us): the data tracks' clock
             const uint8_t* bytes() const { return pic ? pic->data() : data->data(); }
             size_t size() const { return pic ? pic->len : data->size(); }
         };
@@ -144,6 +145,7 @@ class DVR {
         bool to_file = true;
         int  enc_bitrate = 0;    // bps, 0: the recording's 16 Mbit/s
         std::string comment_;    // set_comment()'s
+        std::shared_ptr<dvr::RecInbox> inbox_;   // set_inbox()'s
         std::string comment_with(const char* kind, int w, int h, int fps) const;
         int  enc_max_bps = 0;    // > 0: variable rate, never above this
         int  enc_fps_cap = 60;   // the screen sampled at most this often
@@ -310,6 +312,9 @@ class DVR {
         // Before init(): text for the file's metadata (its comment, which
         // ffprobe shows as "comment") - what it was recorded with.
         void set_comment(std::string c) { comment_ = std::move(c); }
+        // Before init(): the unified recording's data tracks (camera recordings
+        // only): GPMF from the IMU SEI, the JSON metadata, registered tracks.
+        void set_inbox(std::shared_ptr<dvr::RecInbox> in) { inbox_ = std::move(in); }
         // Queue depth, so producers can drop instead of growing it without
         // bound. A screen frame is ~8MB; letting these pile up OOM-killed the
         // process at 637MB RSS.
@@ -375,6 +380,9 @@ class DvrRecorder : public RecordingTarget {
         void set_display(display::Display* dev);
         // Once, at start: the build, for each recording's metadata.
         void set_build(std::string b) { std::lock_guard<std::mutex> lk(m_); build_ = std::move(b); }
+        // The unified recording's data tracks (dvr/camera_track.hpp RecInbox):
+        // readings, MSP, registered tracks such as the HUD overlay. Any thread.
+        dvr::RecInbox& inbox() { return *inbox_; }
         bool screen_mode() const;
         // DVR > When Signal Lost PAUSE, in ANALOG: while there is no picture
         // a screen recording takes nothing in - no time either, so it goes
@@ -449,6 +457,7 @@ class DvrRecorder : public RecordingTarget {
 
         Settings*     settings_ = nullptr;   // configure()'s: the recordings' and the web view's
         std::string   build_;                // set_build()'s
+        std::shared_ptr<dvr::RecInbox> inbox_ = std::make_shared<dvr::RecInbox>();
         // What a recording is made with, for its file's metadata: the build,
         // the recording, the screen and Refresh Sync as they are now, and
         // every setting.

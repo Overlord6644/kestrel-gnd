@@ -7,8 +7,18 @@ set(KESTREL_UI_SRC
     ui/model.cpp ui/controller.cpp ui/hud_data.cpp ui/preferences.cpp
     ui/receiver_controls.cpp ui/receiver_rows.cpp ui/hud_theme.cpp ui/menu_rows.cpp ui/hud_battery.cpp ui/keys.cpp ui/arena.cpp
     ui/gallery_stats.cpp ui/gallery_strip.cpp ui/sim_scenes.cpp
-    ui/canopy_slots.cpp ui/remote_config.cpp)
+    ui/canopy_slots.cpp ui/remote_config.cpp ui/overlay_track.cpp)
 list(TRANSFORM KESTREL_UI_SRC PREPEND "${PROJECT_SOURCE_DIR}/")
+# What the model links beyond the base: zlib, for the recording's HUD overlay
+# track (ui/overlay_track.hpp), which both engines fill. Static where the
+# executables are (the AR9311 runtime). The builds with kestrel_module link
+# these to their kg_ui (CMakeLists.txt).
+if(CMAKE_EXE_LINKER_FLAGS MATCHES "-static")
+    set(ZLIB_USE_STATIC_LIBS ON)
+endif()
+find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
+set(KESTREL_UI_LIBS ZLIB::ZLIB Threads::Threads)
 
 # The builds without kestrel_module (the AR9311s', the LVGL tools alone) make
 # kg_ui here; the others make it as a part (CMakeLists.txt).
@@ -29,6 +39,7 @@ macro(kestrel_ui_library)
         target_sources(kg_ui PRIVATE "${PROJECT_SOURCE_DIR}/region/zones.cpp"
             "${PROJECT_SOURCE_DIR}/region/zones_data.cpp" "${PROJECT_SOURCE_DIR}/region/fpv_rules.cpp")
     endif()
+    target_link_libraries(kg_ui PUBLIC ${KESTREL_UI_LIBS})
     target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 endmacro()
 

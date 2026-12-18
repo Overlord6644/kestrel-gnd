@@ -1009,6 +1009,7 @@ void MspOsd::apply_polled_locked(unsigned groups) {
 }
 
 void MspOsd::handle_msp_frame(uint16_t function, const uint8_t* payload, size_t size) {
+    if (frame_tap_) frame_tap_(function, payload, size);
     {
         std::lock_guard<std::mutex> lock(mtx);
         msp_frame_us_ = get_time_us();

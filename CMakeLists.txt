@@ -209,7 +209,7 @@ kestrel_module(platform FOLDERS platform DEPS hal bsp render display system
             ${KESTREL_PANEL_SRC} platform/rc_buttons.cpp
     LIBS ${GFX_LIBRARIES} ${DRM_LIBRARIES} ${CAIRO_LIBRARIES})
 kestrel_module(dvr FOLDERS dvr DEPS platform system
-    SOURCES dvr/camera_track.cpp dvr/h264_cfr.cpp dvr/hevc_repair.cpp dvr/dvr.cpp dvr/dvr_sink.cpp dvr/writer.cpp dvr/mp4.cpp
+    SOURCES dvr/camera_track.cpp dvr/rec_tracks.cpp dvr/h264_cfr.cpp dvr/hevc_repair.cpp dvr/dvr.cpp dvr/dvr_sink.cpp dvr/writer.cpp dvr/mp4.cpp
             dvr/dvr_library.cpp dvr/dvr_recover.cpp)
 # The UI's model (ui/): the menu, the HUD's data and what it looks like,
 # engine-independent - no GPU, no toolkit. Two engines draw it, each on its
@@ -232,6 +232,7 @@ kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platf
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
+include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines
 # Every receiver's web server: the DVR recordings over HTTP, for the fpvOS
 # Companion (httpd/server.hpp); the AR9311s' build (cmake/ascent.cmake) uses
 # it as it is.
@@ -367,6 +368,8 @@ if(KESTREL_TESTS)
     kestrel_test(settings_test base)
     kestrel_test(hevc_repair_test dvr)
     kestrel_test(dvr_split_test dvr base)
+    kestrel_test(rec_unified_test dvr base)   # the unified recording: GPMF + JSON tracks, recovery
+    kestrel_test(overlay_recording_test dvr ui base)   # the overlay track's encoder follows REC, both receivers
     kestrel_test(recording_number_test dvr ui)   # recordings made with no clock keep their order   # a new file when the stream's parameter sets change (fpvOS#35)
     kestrel_test(model_test radio)
     kestrel_test(mode_pick_test)

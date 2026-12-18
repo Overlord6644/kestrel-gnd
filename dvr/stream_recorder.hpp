@@ -1,6 +1,7 @@
 #pragma once
 #include "recording_target.hpp"
 #include "telemetry_track.hpp"
+#include "camera_track.hpp"
 #include "base/video_codec.hpp"
 #include <atomic>
 #include <condition_variable>
@@ -26,7 +27,13 @@ public:
     void toggle();
     void stop();
     State state() const;
+    // The HUD's readings now: the JSON metadata track (track 4, change-only),
+    // and - until the overlay track replaces it - the .telemetry.jsonl
+    // sidecar the AR9311's playback HUD replays.
     void set_telemetry(std::shared_ptr<const media::TelemetrySample> sample);
+    // The unified recording's data tracks (camera_track.hpp RecInbox): MSP,
+    // registered tracks (the HUD overlay), the header's source. Any thread.
+    RecInbox& inbox() {return *inbox_;}
     bool is_recording() const override {return requested_.load();}
     // The file being written now, a basename ("" none): from any thread (the
     // web server's, which neither hands it out nor deletes it).
@@ -42,6 +49,7 @@ private:
         bus::PictureRef picture;
         std::vector<std::vector<uint8_t>> params;
         uint64_t us=0;
+        uint64_t rx=0;   // when it was queued (rec_now_us): the data tracks' clock
         std::shared_ptr<const media::TelemetrySample> telemetry;
         size_t size() const {return picture?picture->len:data?data->size():0;}
         const uint8_t* bytes() const {return picture?picture->data():data->data();}
@@ -65,6 +73,7 @@ private:
     struct Active {std::mutex mutex;std::string name;};
     std::shared_ptr<Active> active_=std::make_shared<Active>();
     std::shared_ptr<const media::TelemetrySample> latest_telemetry_;
+    std::shared_ptr<RecInbox> inbox_=std::make_shared<RecInbox>();
     std::thread worker_;
 };
 }

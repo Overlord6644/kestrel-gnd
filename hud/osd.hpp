@@ -155,6 +155,12 @@ struct osd_vars {
 void osd_set_menu_at_start(bool on);
 void osd_set_menu_start_tab(int t);
 
+// The recording's HUD overlay track (ui/overlay_track.hpp): hud/osd_overlay.hpp.
+namespace overlay { class Encoder; }
+class HudOverlay;
+struct HudOverlayFree { void operator()(HudOverlay* o) const; };
+HudOverlay* hud_overlay_new();
+
 class OSD : public display::VideoListener {
     private:
         Settings& settings_;   // the HUD's and the menu's settings, and those its rows change
@@ -549,6 +555,9 @@ class OSD : public display::VideoListener {
         // Same reason as vrx_temp_cached_: sampled on the status row's timer
         // so the canopy panel does not re-read the ADC every frame.
         float vrx_volts_cached_ = 0.0f;
+        uint64_t rec_readings_us_ = 0;   // the recording's readings last handed over (osd_frame.cpp)
+        uint64_t rec_link_us_ = 0;       // and their link.*, as last read
+        kestrel_ui::LinkDetails rec_link_;
         bool test_local_ = false;   // test_set_local()
         kestrel_ui::BatteryAlarms battery_alarms_;   // battery_alarm(): the front buttons' thread only
         bool     hud_wifi_on_ = false;      // wifi_ap_on(), read once a second for the HUD
@@ -1198,6 +1207,14 @@ class OSD : public display::VideoListener {
         // is not run()'s: the GL run() sets up, one frame as run() draws it,
         // and each frame's pixels looked at before it goes to the display (the
         // hook reads them, glReadPixels).
+        // The recording's HUD overlay track filled while given one (nullptr:
+        // none; returns once the HUD's thread has let go of the last).
+        void set_overlay(overlay::Encoder* encoder);   // hud/osd_overlay.cpp
+    private:
+        friend class HudOverlay;
+        void capture_overlay(Frame& f);
+        std::unique_ptr<HudOverlay, HudOverlayFree> overlay_{hud_overlay_new()};
+    public:
         void test_init();
         void test_frame();
         void set_frame_hook(std::function<void(int w, int h)> fn) { frame_hook_ = std::move(fn); }

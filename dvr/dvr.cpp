@@ -54,6 +54,7 @@ std::string DVR::comment_with(const char* kind, int w, int h, int fps) const {
 int DVR::open_mux(int frm_width, int frm_height) {
 	make_writer();
 	if (!cam_) cam_ = std::make_unique<dvr::CameraTrack>(codec == VideoCodec::H265, video_framerate);
+	cam_->attach(inbox_);   // the GPMF and JSON tracks (none: video only)
 	// Fragmented while recording (FMP4), made plain once stopped. The
 	// camera's rate is on the comment's Refresh Sync line.
 	const std::string comment = comment_.empty() ? std::string() : comment_with("camera", frm_width, frm_height, 0);
@@ -670,7 +671,7 @@ void DVR::run_dvr() {
 			if (!cam_->write_sets() && !write_failed_) printf("DVR: the muxer refused a parameter set\n");
 			break;
 		}
-		const int res = cam_->write_picture(pic.bytes(), pic.size(), dur);
+		const int res = cam_->write_picture(pic.bytes(), pic.size(), dur, pic.rx);
 		if (res == MP4E_STATUS_OK) samples_written++; else samples_dropped++;
 		if (!(MP4E_STATUS_OK == res || MP4E_STATUS_BAD_ARGUMENTS == res) && !write_failed_)
 			printf("mp4_h26x_write_nal failed with error %d\n", res);
@@ -772,7 +773,7 @@ void DVR::enqueueDvrPacket(std::shared_ptr<std::vector<uint8_t>> frame, uint64_t
 	uint64_t dropped = 0;
 	{
 		std::lock_guard<std::mutex> lock(mtx);
-		if (queue_take(frame->data(), frame->size())) dvrQueue.push({frame, {}, us ? us : get_time_us()});
+		if (queue_take(frame->data(), frame->size())) dvrQueue.push({frame, {}, us ? us : get_time_us(), dvr::rec_now_us()});
 		else dropped = queue_dropped;
 	}
 	if (dropped) { say_dropped(dropped); return; }
@@ -783,7 +784,7 @@ void DVR::enqueueDvrPacket(const bus::PictureRef& pic, uint64_t us) {
 	uint64_t dropped = 0;
 	{
 		std::lock_guard<std::mutex> lock(mtx);
-		if (queue_take(pic->data(), pic->len)) dvrQueue.push({nullptr, pic, us ? us : get_time_us()});
+		if (queue_take(pic->data(), pic->len)) dvrQueue.push({nullptr, pic, us ? us : get_time_us(), dvr::rec_now_us()});
 		else dropped = queue_dropped;
 	}
 	if (dropped) { say_dropped(dropped); return; }
@@ -1045,7 +1046,15 @@ bool DvrRecorder::start_recording() {
     // the card stops taking it (numbered: a later one is not ended for it).
     const uint64_t seq = ++seq_next_;
     dvr->set_card(dir, [this, seq](const char* why) { recording_failed(seq, why); });
-    dvr->set_comment(recording_info(disp_dev));   // its own line is added in init()
+    const std::string info = recording_info(disp_dev);
+    dvr->set_comment(info);   // its own line is added in init()
+    // The camera recording's data tracks (the unified recording): its JSON
+    // header comes from the provider the receiver set on inbox() (as on the
+    // AR9311s: app::set_recording_header). The screen recording has none.
+    if (!screen && fmt != DvrFormat::RAW) {
+        dvr->set_inbox(inbox_);
+        inbox_->set_recording(true);
+    }
     // The stream's parameter sets changing under it (a new camera mode): the
     // file done goes to the gallery, and the next is the current file.
     if (!screen) {
@@ -1122,6 +1131,7 @@ void DvrRecorder::stop_recording() {
         std::lock_guard<std::mutex> lk(m_);
         if (!running_) return;
         running_ = false;
+        inbox_->set_recording(false);
         dvr.swap(dvr_);
         tid = tid_;
         tid_ = 0;

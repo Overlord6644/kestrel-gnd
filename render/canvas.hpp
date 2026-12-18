@@ -102,6 +102,22 @@ public:
     // through mvp, as it was drawn, faded by alpha. The shapes are drawn the
     // canvas's way again after; their transform is not touched.
     virtual void copy_quad(ImageId image, const float* v, const float* mvp, float alpha) = 0;
+    // The recording's HUD overlay track (hud/osd_overlay.cpp): a layer
+    // image's pixels read back, and two of them compared, on the GPU.
+    // read_layer: w x h at x, y of the image (begin_layer's, from its top
+    // left), premultiplied RGBA as drawn, rows from the top.
+    virtual bool read_layer(ImageId image, int x, int y, int w, int h, uint8_t* rgba) {
+        (void)image; (void)x; (void)y; (void)w; (void)h; (void)rgba;
+        return false;
+    }
+    // layer_tiles: two layer images w x h in tiles of kLayerTile x kLayerTile
+    // pixels, a byte each, rows of tiles from the top: bit 0 a pixel differs,
+    // bit 1 a pixel of `now` is not transparent. before 0: every tile differs.
+    static constexpr int kLayerTile = 16;
+    virtual bool layer_tiles(ImageId now, ImageId before, int w, int h, std::vector<uint8_t>& tiles) {
+        (void)now; (void)before; (void)w; (void)h; (void)tiles;
+        return false;
+    }
 
     // ---- pixel space (the pages over the picture, the gallery) -----------------
     // Coloured triangles, per vertex x, y, then the premultiplied r, g, b, a

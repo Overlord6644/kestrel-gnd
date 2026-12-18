@@ -5,6 +5,7 @@
 #include "base/edge_rail.hpp"
 #include "platform/temperature.hpp"
 #include "hud/osd_detail.hpp"
+#include "hud/osd_overlay.hpp"
 #include "ui/canopy.hpp"
 
 void OSD::draw_shade(Frame& f) {
@@ -149,6 +150,11 @@ void OSD::draw_top_strip(Frame& f) {
             canvas_->icon(clock_tex, x, clk_y, icon_sz, icon_sz, 1.0f, 1.0f, 1.0f);
             x += icon_sz + icon_gap;
             canvas_->text(clock_buf, x, clk_y, clk_scale, false, 1.0f, 1.0f, 1.0f);
+            // The recording's overlay track draws it again at rest (osd_overlay.cpp).
+            HudOverlay::Clock& c = overlay_->clock;
+            c.drawn = true;
+            memcpy(c.text, clock_buf, sizeof(c.text));
+            c.x = x - icon_sz - icon_gap; c.y = clk_y; c.icon = icon_sz; c.gap = icon_gap; c.scale = clk_scale;
         }
 
         // SYSTEM > FPS Counter, top right, as the AR9311s show it (ui/frame_rate.hpp).
@@ -190,6 +196,8 @@ void OSD::draw_link_edge(Frame& f) {
             canvas_->set_transform(mvp_c);
             // 15% of the picture's height deep, at 75% strength (base/edge_rail.hpp).
             canvas_->rail_glow(frustum_w, frustum_h, edge_rail::kDepth * 2.0f * frustum_h, edge_rail::kStrength * a, r, g, b);
+            overlay_->edge = {true, frustum_w, frustum_h, edge_rail::kDepth * 2.0f * frustum_h, edge_rail::kStrength,
+                              a, r, g, b};   // for the recording's overlay track (osd_overlay.cpp)
         }
         link_watch_ = canopy.link_up;
         // Shown (fading, or breathing): keep frames coming.

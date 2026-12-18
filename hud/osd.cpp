@@ -31,6 +31,12 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     console_stats(console_stats_),
     signal_stop(signal_stop),
     parts_(parts) {
+    // The FC's raw MSP responses into the recording's JSON track (the unified
+    // recording, dvr/camera_track.hpp): every frame drain_msp() parses, on
+    // this OSD's thread. Set here, before that thread starts.
+    msp_osd.set_frame_tap([](uint16_t f, const uint8_t* p, size_t n) {
+        DvrRecorder::instance().inbox().put_msp(f, p, n, dvr::rec_now_us());
+    });
     // What wakes the HUD's loop: a change to what it shows, each scan sample
     // and video rate, the FC's bytes when they start coming (taken at most
     // every 33 ms).

@@ -67,7 +67,9 @@ int main() {
             // read past the times' end.
             std::ifstream in(std::string(path)+"/"+name,std::ios::binary);
             std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
-            const auto at=bytes.rfind("stts");   // the moov's, at the end (a free box ahead holds an old copy)
+            // the moov's, at the end (a free box ahead holds an old copy): its
+            // first track's, the video (the JSON metadata track's follows)
+            const auto at=bytes.find("stts",bytes.rfind("moov"));
             check(at!=std::string::npos && at+16<=bytes.size(),"Recording has a sample time table");
             // version/flags, entry count, then the first entry's sample count (big-endian).
             uint8_t* first=reinterpret_cast<uint8_t*>(&bytes[at+12]);

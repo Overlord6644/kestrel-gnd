@@ -30,7 +30,7 @@ Clip demux(const std::string& path) {
     Clip c;
     const auto& t=m.track[0];
     c.width=t.SampleDescription.video.width;c.height=t.SampleDescription.video.height;c.samples=t.sample_count;
-    check(m.track_count==1 && t.dsi_bytes>=23,"One HEVC track with its hvcC");
+    check(m.track_count>=1 && t.dsi_bytes>=23,"The HEVC track first, with its hvcC");
     unsigned at=23;
     for(unsigned a=0;a<t.dsi[22];++a) {
         check(at+3<=t.dsi_bytes,"hvcC array header");
@@ -73,7 +73,9 @@ int main(int argc,char** argv) {
             fseek(file,0,SEEK_END);const auto size=ftell(file);
             MP4D_demux_t mp4{};
             check(MP4D_open(&mp4,[](int64_t off,void* buf,size_t n,void* ctx)->int {FILE* f=static_cast<FILE*>(ctx);return fseek(f,off,SEEK_SET)||fread(buf,1,n,f)!=n;},file,size),"Recorded MP4 can be demuxed");
-            check(mp4.track_count==1 && mp4.track[0].sample_count==8,"All eight HEVC pictures retained");
+            check(mp4.track_count>=1 && mp4.track[0].sample_count==8,"All eight HEVC pictures retained");
+            // the unified recording's JSON track after it (no GPMF: no IMU SEI came)
+            check(mp4.track_count==2 && mp4.track[1].handler_type==0x6d657461,"The JSON metadata track, its GPMF track left out empty");
             check(mp4.track[0].SampleDescription.video.width==64 && mp4.track[0].SampleDescription.video.height==64,"MP4 geometry matches source");
             MP4D_close(&mp4);fclose(file);
             const double duration=dvr_lib::mp4_duration(files.back());
@@ -205,19 +207,29 @@ int main(int argc,char** argv) {
         rec.stop();wait([&]{const auto s=rec.state();return !s.recording && !s.finishing;});
     }
     // The air unit's IMU samples (suffix SEI after each picture's last slice,
-    // handed over after the picture) stay in the recording: in that
-    // picture's sample, after its slice - no sample of their own.
+    // handed over after the picture) leave the pictures for the GPMF track
+    // (the unified recording, dvr/rec_tracks.hpp): no picture keeps them, and
+    // the file has the GPMF track between the video and the JSON one.
     {
         dvr::StreamRecorder rec(dir,VideoCodec::H265,64,64,60);
         DvrSink sink(VideoCodec::H265,rec);sink.on_parameter_sets(recording_ps);
         std::vector<uint8_t> memory(16*1024);bus::PicturePool pool(memory.data(),16,1024,0);
-        auto sei=[](uint8_t tag) {return std::vector<uint8_t>{40<<1,1,5,17,'k','e','s','t','r','e','l','-','a','i','r','-','I','M','U','1',tag,0x80};};
+        // one IMU message, one sample: UUID, version 1, flags, picture, pts, t0, n, LSBs, the sample
+        auto sei=[](uint64_t pts) {
+            std::vector<uint8_t> p{'k','e','s','t','r','e','l','-','a','i','r','-','I','M','U','1',1,0,0,0};
+            for(int i=0;i<8;i++)p.push_back(uint8_t(pts>>(8*i)));
+            for(int i=0;i<8;i++)p.push_back(uint8_t(pts>>(8*i)));
+            for(int v:{1,164,2048,0,100,200,300,0,0,2048})for(int i=0;i<2;i++)p.push_back(uint8_t(v>>(8*i)));
+            std::vector<uint8_t> n{40<<1,1,5,uint8_t(p.size())};
+            int zeros=0;
+            for(uint8_t c:p){if(zeros>=2 && c<=3){n.push_back(3);zeros=0;}n.push_back(c);zeros=c==0?zeros+1:0;}
+            n.push_back(0x80);return n;};
         rec.toggle();wait([&]{return rec.state().recording;});
         for(size_t i=0;i<recording_frames.size();++i) {
             auto p=pool.acquire();check(bool(p),"Picture pool available");
             std::memcpy(p->data(),recording_frames[i].data(),recording_frames[i].size());p->len=recording_frames[i].size();
             p->pts=3000000+i*16667;p->whole=1;sink.on_picture(p);
-            const auto s=sei(uint8_t(0x10+i));sink.on_suffix_sei(s.data(),s.size(),p->pts);
+            const auto s=sei(p->pts);sink.on_suffix_sei(s.data(),s.size(),p->pts);
         }
         // Each picture goes once the next is in: the first (before any SEI was
         // seen) at once, the last held.
@@ -229,26 +241,20 @@ int main(int argc,char** argv) {
         MP4D_demux_t m{};
         check(MP4D_open(&m,[](int64_t off,void* buf,size_t n,void* ctx)->int {FILE* f=static_cast<FILE*>(ctx);return fseek(f,off,SEEK_SET)||fread(buf,1,n,f)!=n;},f,size),"IMU recording can be demuxed");
         check(m.track[0].sample_count>=recording_frames.size()-2,"One sample a picture, none for the SEI");
-        unsigned with_sei=0;
+        check(m.track_count==3 && m.track[1].sample_count>=1,"The GPMF track has the IMU's samples");
         for(unsigned i=0;i<m.track[0].sample_count;++i) {
             unsigned bytes=0,dur=0,ts=0;
             const auto off=MP4D_frame_offset(&m,0,i,&bytes,&ts,&dur);
             std::vector<uint8_t> s(bytes);fseek(f,(long)off,SEEK_SET);check(fread(s.data(),1,bytes,f)==bytes,"Read sample");
-            // Length-prefixed NALs: the slice first, then any SEI.
-            size_t at=0;int nals=0;bool slice_first=false,sei_tagged=false;
+            size_t at=0;int nals=0;
             while(at+4<=s.size()) {
                 const size_t n=(size_t(s[at])<<24)|(size_t(s[at+1])<<16)|(size_t(s[at+2])<<8)|s[at+3];
                 check(at+4+n<=s.size(),"NAL lengths add up to the sample");
-                const int t=(s[at+4]>>1)&0x3f;
-                if(nals==0) slice_first=t<=31;
-                if(nals>0 && t==40 && n==22 && s[at+4+20]==0x10+i) sei_tagged=true;
+                check(((s[at+4]>>1)&0x3f)<=31,"Only the picture's slice: its IMU SEI left it");
                 at+=4+n;nals++;
             }
-            check(slice_first,"A sample starts with its picture's slice");
-            if(sei_tagged) with_sei++;
-            if(nals>1) check(sei_tagged,"The SEI in a sample is its own picture's");
+            check(nals==1,"One NAL unit a picture");
         }
-        check(with_sei>=recording_frames.size()-2,"Every picture after the first keeps its IMU SEI");
         MP4D_close(&m);fclose(f);
     }
     if(argc>1) std::filesystem::copy_file(files.front(),argv[1],std::filesystem::copy_options::overwrite_existing);

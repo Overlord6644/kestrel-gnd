@@ -46,6 +46,10 @@ public:
     // on object the areas that change.
     void update(lv_obj_t* object,const Grid& grid,bool visible,lv_color_t text);
     void draw(lv_layer_t* layer) const;
+    // For the HUD overlay track (view_overlay.cpp): the cells shown (none
+    // while not visible), and the screen rows a canvas row's band covers.
+    const Grid& grid() const {return grid_;}
+    void row_span(int row,int& y1,int& y2) const {y1=top(row);y2=top(row)+band_height()-1;}
 private:
     // Where a row's cells go: x of each, and its last column with the shadow
     // (x2 < x: nothing drawn).
