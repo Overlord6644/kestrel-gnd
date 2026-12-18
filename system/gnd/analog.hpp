@@ -15,6 +15,11 @@ enum AnalogMode { ANALOG_OFF = 0, ANALOG_ENTERING, ANALOG_ON, ANALOG_LEAVING };
 
 inline constexpr int kAnalogSearchMax = 96;
 
+// The engine in third_party/analogascention, as SYSTEM > ANALOG RECEIVER >
+// Version shows it: its name on screen and its release (moved with the copy).
+inline constexpr const char* kAnalogEngineName = "Analog Ascention";
+inline constexpr const char* kAnalogEngineVersion = "0.1.0-beta9";
+
 struct AnalogState {
     bool installed = false;     // the analog radio image is on the box
     int mode = ANALOG_OFF;      // AnalogMode

@@ -342,12 +342,15 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
     rows.push_back(external("build", "Build", "When this receiver application was built."));
     rows.push_back(external("version", "Version", "The receiver application version and source revision."));
     rows.push_back(external("decoder", "Decoder", "The hardware video decoder."));
-    // ANALOG: a tool for AnalogAscention's bug reports, last.
+    // ANALOG: what the receiver is, and a tool for AnalogAscention's bug
+    // reports, last.
     if (caps.analog_diag) {
         heading("ANALOG RECEIVER");
+        rows.push_back(external("analog_version", "Version",
+            "The analog receiver's engine, Analog Ascention, and its version."));
         rows.push_back(external("analog_diag", "Diagnostic Capture",
             "Saves 1 s of the raw radio signal and the receiver's state to the recordings folder as one .zip, for "
-            "a bug report to AnalogAscention."));
+            "a bug report to Analog Ascention."));
     }
     return rows;
 }
@@ -383,7 +386,7 @@ std::vector<MenuRow> video_rows(const VideoCaps& caps) {
 namespace {
 const char* const kAnalogReceiverHelp =
     "HD: the digital link to an air unit. ANALOG: this VRX's own radio receives analog 5.8 GHz video "
-    "(AnalogAscention), shown with this HUD, DISPLAY's settings and the screen recording. OK switches: the radio "
+    "(Analog Ascention), shown with this HUD, DISPLAY's settings and the screen recording. OK switches: the radio "
     "restarts on the other, the picture is back in a few seconds; a recording goes on in a new file. The radio's "
     "firmware is not changed (the analog one runs from RAM), and the VRX starts in the receiver it was last set to.";
 }  // namespace

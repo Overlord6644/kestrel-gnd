@@ -190,6 +190,10 @@ int main() {
         int single = -1;
         for (int z = 0; z < zones::zone_count() && single < 0; ++z) if (!region_timezone_listed(z)) single = z;
         check(single >= 0 && !find(system_rows(single, SystemCaps{}), "timezone"), "A country of one zone: no Timezone");
+        SystemCaps analog; analog.analog_diag = true;
+        check(names(system_rows(-1, analog)).find("Decoder, ANALOG RECEIVER, Version, Diagnostic Capture") != std::string::npos &&
+                  find(system_rows(-1, analog), "analog_version")->help.find("Analog Ascention") != std::string::npos,
+              "ANALOG: the analog receiver's engine, by name, before Diagnostic Capture");
         SystemCaps web; web.web_region = true;
         check(find(system_rows(-1, web), "area")->help.find("web page") != std::string::npos, "The VRX Pro's web page in Area's help");
         DisplayCaps cal; cal.calibrate_screen = true;

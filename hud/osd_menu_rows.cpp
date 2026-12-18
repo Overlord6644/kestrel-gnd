@@ -399,6 +399,11 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
             if (analog_.diag == 1) { diag.text = "CAPTURING"; diag.enabled = false; }
             else if (analog_.diag == 2) diag.text = std::string("SAVED ") + analog_.diag_file;
             else if (analog_.diag == 3) diag.text = analog_.diag_file;
+            // SYSTEM > ANALOG RECEIVER > Version: the engine, by its name.
+            ReceiverControl& ver = b.controls["analog_version"];
+            ver = {};
+            ver.known = ver.enabled = true;
+            ver.text = std::string(gnd::kAnalogEngineName) + " " + gnd::kAnalogEngineVersion;
             // HUD Style in ANALOG, its own (HD's is the UI's preferences').
             setting("analog_hud", analog_hud, {{kAnalogHudOff, "OFF"}, {kAnalogHudCanopy, "CANOPY"}, {kAnalogHudWings, "WINGS"}}, true);
         }
