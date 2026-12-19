@@ -59,7 +59,7 @@ Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
 | Betaflight OSD | ✓ | ✓ | ✓ | ✓ | Same cells, shadow and colour; the VRX Pro draws at any Picture Size, the AR9311 from an atlas baked for 720p and 1080p |
 | Receiver's own TX power on the ground panel | ✓ | ✓ | ✓ | ✓ | Shared radio reading; on the AR9311 it takes the supply warning's colour, on the VRX Pro it stays plain |
 | SoC temperature on the HUD | ✓ | ✓ | ✓ | ✓ | Shared reader |
-| FPS counter | ✓ | ✓ | ✓ | ✓ | Shared |
+| SYSTEM > Debug's figures, top left (was FPS Counter; one toggle with the card logs) | ✓ | ✓ | ✓ | ✓ | Shared reader and words (`ui/resources.hpp`); decoder and recording-encoder figures only on the AR9311s, which count them |
 | HUD styles | ✓ Canopy, Arena, Arena Full | *Canopy, Arena, Arena Full* | same | same | Shared rows and bars. The AR9311 has no latency MAX, splits the bar as air + ground instead of air, decode and display, and leaves out the Full rows without a link |
 | Radio firmware switch from the menu | ✓ | ✗ | ✗ | ✗ | Software |
 | Gallery | *strip* | *grid, export/delete* | same | same | Design |

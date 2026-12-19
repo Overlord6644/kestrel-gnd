@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -203,12 +204,24 @@ void set_enabled(bool on) {
         std::lock_guard<std::mutex> lk(m);
         if (file_fd >= 0 || log_dir.empty()) return;
     }
-    // The partition, not the mount point S35dvrpart makes in any case: a
-    // directory on the same device as its parent is not mounted (as the DVR
-    // checks it).
-    struct stat st, parent;
-    if (stat(log_dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
-        stat((log_dir + "/..").c_str(), &parent) != 0 || parent.st_dev == st.st_dev) {
+    // A card, not the root filesystem or RAM: the mount point S35dvrpart
+    // makes in any case would fill the rootfs. A directory on the same
+    // device as its parent is no partition of its own (the VRX Pro's
+    // recordings) - but on the AR9311 receivers the card is mounted at
+    // /mnt/sd and the recordings are a folder on it: a disk filesystem off
+    // the root's device is enough. Without a card kestrel-gnd-run points
+    // the recordings at /run (tmpfs): never the log there, it would fill
+    // the RAM over a flight (a partition of its own, as before, is taken).
+    struct stat st, parent, root;
+    struct statfs fs;
+    const bool ram = statfs(log_dir.c_str(), &fs) != 0 || fs.f_type == 0x01021994 /* tmpfs */ ||
+                     fs.f_type == 0x858458f6 /* ramfs */ || fs.f_type == 0x794c7630 /* overlay */ ||
+                     fs.f_type == 0x73717368 /* squashfs */;
+    const bool own_partition = stat(log_dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
+                               stat((log_dir + "/..").c_str(), &parent) == 0 && parent.st_dev != st.st_dev;
+    const bool card_folder = !own_partition && stat(log_dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
+                             stat("/", &root) == 0 && st.st_dev != root.st_dev && !ram;
+    if (!own_partition && !card_folder) {
         printf("sd-log: %s is not a mounted recordings partition - the log stays in RAM only\n", log_dir.c_str());
         return;
     }

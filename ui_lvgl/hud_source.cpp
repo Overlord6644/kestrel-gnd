@@ -7,6 +7,11 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 #include <stdexcept>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -14,6 +19,72 @@
 #include <unistd.h>
 
 namespace kestrel_ui {
+namespace {
+// HUD > Debug: once a second, how often the HUD changed and why, what each
+// draw cost, and the CPU of both processes - a flight's log shows what the
+// HUD renderer was asked to do and whether it kept up.
+uint64_t proc_ticks(pid_t pid) {
+    char path[32]; std::snprintf(path, sizeof path, "/proc/%d/stat", int(pid));
+    FILE* f = std::fopen(path, "r"); if (!f) return 0;
+    char buf[512]; const size_t n = std::fread(buf, 1, sizeof buf - 1, f); std::fclose(f); buf[n] = 0;
+    const char* p = std::strrchr(buf, ')'); if (!p) return 0;
+    unsigned long long ut = 0, st = 0;
+    // after ") ": state(3) ... utime is field 14, stime 15
+    if (std::sscanf(p + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &st) != 2) return 0;
+    return ut + st;
+}
+std::pair<uint64_t, uint64_t> system_ticks() {   // busy, all
+    FILE* f = std::fopen("/proc/stat", "r"); if (!f) return {0, 0};
+    unsigned long long v[8] = {};
+    const int k = std::fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+    std::fclose(f); if (k < 5) return {0, 0};
+    uint64_t all = 0; for (auto x : v) all += x;
+    return {all - v[3] - v[4], all};
+}
+// What differs between two HUD frames' data, by name.
+void hud_changes(const HudData& o, const HudData& d, std::map<std::string, uint32_t>& why) {
+    const size_t before = why.size(); uint32_t total = 0; for (auto& kv : why) total += kv.second;
+    auto bump = [&](const std::string& k) { ++why[k]; };
+    if (o.status != d.status) bump("status");
+    if (o.theme != d.theme || o.enabled != d.enabled || o.show_status != d.show_status || o.text_scale != d.text_scale) bump("setup");
+    for (int i = 0; i < 2; ++i) {
+        const auto& a = o.panels[i]; const auto& b = d.panels[i]; const std::string n = i ? "R " : "L ";
+        if (a.visible != b.visible || a.picked != b.picked || a.fresh != b.fresh || a.armed != b.armed) bump(n + "panel");
+        if (a.shade != b.shade || a.rule != b.rule || a.block != b.block || a.dim != b.dim || a.rail_dim != b.rail_dim ||
+            a.state_opacity != b.state_opacity || a.arm_front != b.arm_front) bump(n + "animation");
+        if (a.state != b.state || a.state_old != b.state_old) bump(n + "state word");
+        if (a.recording != b.recording || a.rec_dot != b.rec_dot || a.rec_failed != b.rec_failed) bump(n + "REC");
+        if (a.wifi != b.wifi || a.debug != b.debug) bump(n + "icons");
+        if (a.state_alert != b.state_alert || a.primary_blink_dim != b.primary_blink_dim) bump(n + "alert blink");
+        for (size_t k = 0; k < a.content.figures.size(); ++k) {
+            const auto& x = a.content.figures[k]; const auto& y = b.content.figures[k];
+            if (x.shown != y.shown || x.known != y.known || x.value != y.value || x.unit != y.unit || x.alert != y.alert || x.blink != y.blink || x.stale != y.stale)
+                bump(n + "figure " + (y.unit.empty() ? std::to_string(k) : y.unit));
+        }
+        for (size_t k = 0; k < a.content.tracks.size(); ++k) {
+            const auto& x = a.content.tracks[k]; const auto& y = b.content.tracks[k];
+            const bool lit = int(x.level * x.segments + 0.5f) != int(y.level * y.segments + 0.5f);
+            if (lit || x.shown != y.shown || x.label != y.label || x.alert != y.alert || x.link_alert != y.link_alert || x.blink != y.blink || x.stale != y.stale || x.color != y.color)
+                bump(n + (y.label.empty() ? "bar " + std::to_string(k) : y.label) + " bar");
+        }
+        for (size_t k = 0; k < a.content.rows.size(); ++k) {
+            const auto& x = a.content.rows[k]; const auto& y = b.content.rows[k];
+            bool same = x.shown == y.shown && x.icon == y.icon && x.parts.size() == y.parts.size();
+            for (size_t q = 0; same && q < x.parts.size(); ++q)
+                same = x.parts[q].text == y.parts[q].text && x.parts[q].alert == y.parts[q].alert && x.parts[q].kind == y.parts[q].kind;
+            if (!same) bump(n + "row " + std::to_string(k));
+        }
+    }
+    for (const auto& m : d.metrics) {
+        const auto* x = o.metric(m.id);
+        if (!x || x->value != m.value || x->valid != m.valid || x->unit != m.unit) bump(m.label + " value");
+        else if (x->level != m.level) bump(m.label + " level");
+    }
+    if (o.metrics.size() != d.metrics.size()) bump("metrics");
+    uint32_t after = 0; for (auto& kv : why) after += kv.second;
+    if (why.size() == before && after == total) bump("other");
+}
+}  // namespace
 namespace {
 void drop_images(std::vector<lv_image_dsc_t>& images) {
     for (auto& image : images) { lv_image_cache_drop(&image); lv_image_header_cache_drop(&image); }
@@ -101,6 +172,13 @@ struct HudClient::Impl {
     uint32_t changed = 0;
     std::array<hud_ipc::Rect, hud_ipc::max_regions> damage{};
     hud_ipc::Frame stats;
+    // HUD > Debug's once-a-second line (hud_changes).
+    std::optional<HudData> trace_last;
+    std::map<std::string, uint32_t> trace_why;
+    uint64_t trace_at = 0, trace_sent = 0, trace_drawn = 0, trace_changed = 0, trace_render = 0, trace_render_max = 0;
+    uint64_t trace_gnd = 0, trace_hud = 0, trace_busy = 0, trace_all = 0;
+    pid_t trace_child = -1;
+    void trace(const HudData& data, uint64_t now);
     // Renderers asked to end and not yet reaped. stop() never waits for one:
     // a renderer stuck in the kernel (D state, under memory pressure) cannot
     // exit until it leaves it, and a wait here would hold the UI as long.
@@ -194,6 +272,8 @@ struct HudClient::Impl {
             drop_images(images);
             if (front >= 0) releases.emplace_back(uint32_t(front), accepted);
             front = int(f.slot); accepted = p.sequence; stats = f;
+            ++trace_drawn; trace_render += f.render_us; trace_render_max = std::max<uint64_t>(trace_render_max, f.render_us);
+            if (f.changed_regions) ++trace_changed;
             images_for(images, *buffer, f.slot); ++revision; ++frames;
             changed |= f.changed_regions;
             for (size_t i = 0; i < damage.size(); ++i) damage[i] = hud_ipc::unite(damage[i], f.damage[i]);
@@ -201,6 +281,29 @@ struct HudClient::Impl {
         progress_at = now;
     }
 };
+void HudClient::Impl::trace(const HudData& data, uint64_t now) {
+    if (!data.panels[0].debug) { trace_at = 0; trace_last.reset(); trace_why.clear(); return; }
+    if (trace_at && now - trace_at < 1000000) return;
+    const uint64_t gnd = proc_ticks(getpid()), hud = child > 0 ? proc_ticks(child) : 0;
+    const auto [busy, all] = system_ticks();
+    if (trace_at) {
+        const double s = (now - trace_at) / 1e6, hz = double(sysconf(_SC_CLK_TCK));
+        auto pct = [&](uint64_t a, uint64_t b) { return a >= b ? (a - b) / hz / s * 100.0 : 0.0; };
+        std::vector<std::pair<uint32_t, std::string>> v;
+        for (const auto& kv : trace_why) v.push_back({kv.second, kv.first});
+        std::sort(v.rbegin(), v.rend());
+        std::string why;
+        for (size_t k = 0; k < v.size() && k < 6; ++k) why += (k ? ", " : " ") + v[k].second + " " + std::to_string(v[k].first);
+        std::printf("hud: %.1f s: %llu sent, %llu drawn, %llu changed pixels | draw avg %.1f ms max %.1f ms | "
+                    "cpu kestrel-gnd %.0f%% kestrel-hud %.0f%% system %.0f%% | why:%s\n",
+                    s, (unsigned long long)trace_sent, (unsigned long long)trace_drawn, (unsigned long long)trace_changed,
+                    trace_drawn ? trace_render / 1000.0 / trace_drawn : 0.0, trace_render_max / 1000.0,
+                    pct(gnd, trace_gnd), hud && trace_hud && child == trace_child ? pct(hud, trace_hud) : 0.0,
+                    all > trace_all ? 100.0 * (busy - trace_busy) / (all - trace_all) : 0.0, why.empty() ? " -" : why.c_str());
+    }
+    trace_at = now; trace_gnd = gnd; trace_hud = hud; trace_child = child; trace_busy = busy; trace_all = all;
+    trace_sent = trace_drawn = trace_changed = trace_render = trace_render_max = 0; trace_why.clear();
+}
 HudClient::HudClient(int w, int h, const std::string& assets, const std::string& executable, int scale, bool arena)
     : impl_(std::make_unique<Impl>(w, h, assets, executable, scale, arena)) {}
 HudClient::~HudClient() = default;
@@ -244,9 +347,15 @@ void HudClient::update(const HudData& data, uint64_t now) {
                 if (hud_ipc::send(s.socket, hud_ipc::Type::Data, seq, wire)) {
                     if (s.sent == s.accepted) s.progress_at = now;
                     s.sequence = s.sent = seq; s.last_sent = std::move(wire);
+                    if (data.panels[0].debug) {
+                        ++s.trace_sent;
+                        if (s.trace_last) hud_changes(*s.trace_last, data, s.trace_why);
+                        s.trace_last = data;
+                    }
                 }
             }
         }
+        s.trace(data, now);
         if ((!s.setup || s.sent > s.accepted) && now >= s.progress_at && now - s.progress_at > 2000000)
             throw std::runtime_error("HUD renderer stalled");
     } catch (const std::exception& e) {

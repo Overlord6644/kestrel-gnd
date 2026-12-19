@@ -95,6 +95,10 @@ struct Scene {
     int hud = 1;           // 0 hidden, 1 CANOPY, 2 ARENA, 3 ARENA FULL
     bool bf_osd = false;   // HUD > Betaflight OSD, its text below
     std::vector<std::pair<std::pair<int, int>, const char*>> bf_text;   // {row, col}, text
+    // SYSTEM > Debug's figures on, its figures as given (ui/resources.hpp).
+    bool resources = false;
+    const char* ui_rate = "60 FPS  MAX 4.2 MS";
+    Resources res;
     int settle_ms = 2250;  // when the picture is taken, from the scene's start
     // A scenario's: what changes when, and when it is taken (none: once, at
     // settle_ms). Steps in time order; a shot not on a step's time.

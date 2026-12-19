@@ -244,8 +244,10 @@ int main(int argc, char** argv) {
                 usb_storage.test_status(sc.usb_storage ? "on SD card, 31.9 GB" : "off turned off");
             b.vrx.cpu_temperature_x100 = int(sc.vrx_temp_c * 100); b.vrx.voltage_mv = int(sc.vrx_volts * 1000);
             if (!was || was->theme != sc.theme || was->hud != sc.hud ||
-                was->bf_osd != sc.bf_osd || was->debug != sc.debug)
+                was->bf_osd != sc.bf_osd || was->debug != sc.debug || was->resources != sc.resources)
                 model.set_preferences(sc.prefs());
+            b.frame_rate = sc.resources ? sc.ui_rate : "";
+            b.resources = sc.res;
             if (!was || was->bf_text != sc.bf_text) {
                 b.bf_grid.fill(0);
                 for (const auto& l : sc.bf_text) {

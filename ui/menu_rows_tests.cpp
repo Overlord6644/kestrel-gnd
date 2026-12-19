@@ -66,12 +66,34 @@ int main() {
         rows = hud_rows(p, ar);
         check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library",
               "The AR9311s' HUD tab, in its order: " + names(rows));
-        check(names(system_rows(-1, SystemCaps{}, p, ar)) == "WiFi AP, FPS Counter, WHERE YOU FLY, Amateur Licence, "
+        check(names(system_rows(-1, SystemCaps{}, p, ar)) == "WiFi AP, Debug, WHERE YOU FLY, Amateur Licence, "
                                                              "Area, Country, INFO, Build, Version, Decoder",
-              "SYSTEM: FPS Counter, no Debug without card logs, the read-only rows under INFO");
+              "SYSTEM: Debug (no Resources row of its own), the read-only rows under INFO");
+        {
+            const auto sys = system_rows(-1, SystemCaps{}, p, ar);
+            const MenuRow* res = find(sys, "debug");
+            check(!find(sys, "fps_counter") && res && res->name == "Debug" && res->help.rfind("Show what", 0) == 0 &&
+                      res->help.find("top left") != std::string::npos,
+                  "SYSTEM > Debug shows the figures top left (no card logs here: its help says only that)");
+            UiPreferences on = p;
+            check(set_hud_choice(on, "debug", 1, ar) && on.debug && on.fps_counter && hud_choice(on, "debug", ar) == 1,
+                  "SYSTEM > Debug ON sets debug and fps_counter together");
+            check(set_hud_choice(on, "debug", 0, ar) && !on.debug && !on.fps_counter, "and OFF clears both");
+            UiPreferences old = p; old.fps_counter = true;
+            check(hud_choice(old, "debug", ar) == 1 && set_hud_choice(old, "debug", 0, ar) && !old.fps_counter,
+                  "Whoever had only the counter on reads ON, and OFF turns it off");
+        }
         HudCaps logs; logs.card_logs = true;
         check(names(system_rows(-1, SystemCaps{}, p, logs)).rfind("WiFi AP, Debug, WHERE YOU FLY", 0) == 0,
               "SYSTEM: Debug where it keeps logs on the card");
+        {
+            HudCaps both = logs; both.fps_counter = true;
+            const auto sys = system_rows(-1, SystemCaps{}, p, both);
+            const MenuRow* d = find(sys, "debug");
+            check(d && d->help.rfind("Keep logs", 0) == 0 && d->help.find("Also show") != std::string::npos &&
+                      names(sys).rfind("WiFi AP, Debug, WHERE YOU FLY", 0) == 0,
+                  "SYSTEM > Debug where there are both: one row, the logs and the figures");
+        }
         UiPreferences w = p;
         w.hud_warnings = true;
         check(set_hud_choice(w, "hud", 0, ar) && w.hud == 0 && w.hud_warnings, "HUD Style leaves the craft's warning as it was");

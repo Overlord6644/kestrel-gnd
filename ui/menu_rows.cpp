@@ -68,7 +68,7 @@ int hud_choice(const UiPreferences& p, const std::string& id, const HudCaps& cap
     if (id == "per_cell") return p.per_cell ? 0 : 1;
     if (id == "clock") return p.clock;
     if (id == "dynamic") return p.dynamic;
-    if (id == "debug") return p.debug;
+    if (id == "debug") return p.debug || p.fps_counter;   // one toggle: either on reads ON
     if (id == "fps_counter") return p.fps_counter;
     if (id == "rec_on_arm") return p.rec_on_arm;
     return -1;
@@ -83,7 +83,7 @@ bool set_hud_choice(UiPreferences& p, const std::string& id, int v, const HudCap
     else if (id == "per_cell" && in(2)) p.per_cell = v == 0;
     else if (id == "clock" && in(5)) p.clock = v;
     else if (id == "dynamic" && in(4)) p.dynamic = v;
-    else if (id == "debug" && in(2)) p.debug = v;
+    else if (id == "debug" && in(2)) p.debug = p.fps_counter = v;   // the logs and the figures together
     else if (id == "fps_counter" && in(2)) p.fps_counter = v;
     else if (id == "rec_on_arm" && in(2)) p.rec_on_arm = v;
     else return false;
@@ -315,15 +315,21 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
     auto heading = [&](const char* name) { MenuRow h; h.id = h.name = name; h.heading = true; rows.push_back(h); };
     auto at = [&](const char* id) { return hud_choice(p, id, hud); };
     rows.push_back(external("wifi", "WiFi AP", "The VRX's own WiFi access point, for the phone view."));
-    // Only where it keeps logs on the card: that is all it does.
-    if (hud.card_logs)
-        rows.push_back(choice("debug", "Debug", at("debug"), off_on(),
-            "Keep logs on the card beside the recordings: this receiver's, the radio's frame by frame, "
-            "and the air unit's flight logs."));
-    if (hud.fps_counter)
-        rows.push_back(choice("fps_counter", "FPS Counter", at("fps_counter"), off_on(),
-            "Show the screen's frame rate and its slowest frame of the last second in the top right corner, "
-            "menu open or not."));
+    // One toggle for both: the logs on the card (where it keeps them) and
+    // what the receiver is spending, top left (ui/resources.hpp).
+    if (hud.card_logs || hud.fps_counter) {
+        std::string help;
+        if (hud.card_logs)
+            help = "Keep logs on the card beside the recordings: this receiver's, the radio's frame by frame, "
+                   "and the air unit's flight logs.";
+        if (hud.fps_counter)
+            help += std::string(help.empty() ? "Show" : " Also show") +
+                " what this receiver is spending in the top left corner, menu open or not, each second: the "
+                "screen's frame rate and its slowest frame, the CPU (all of it and its busiest core), memory in use, "
+                "and where it counts them, pictures decoded and dropped and, while recording, pictures recorded. "
+                "CPU and memory turn amber from 75% and red from 90%.";
+        rows.push_back(choice("debug", "Debug", at("debug"), off_on(), help));
+    }
     heading("WHERE YOU FLY");
     rows.push_back(external("licence", "Amateur Licence",
         "Whether you hold an amateur radio licence. With it, the amateur band of your country's ITU region "

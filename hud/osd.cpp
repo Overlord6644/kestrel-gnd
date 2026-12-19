@@ -305,6 +305,11 @@ void OSD::run() {
             const uint64_t ended = get_time_us();
             if (frame_rate_.frame(ended, ended - loop_start_us_)) signal_render();   // the new reading on screen
         }
+        resources_.set_enabled(prefs_.fps_counter && !test_resources_);
+        if (resources_.version() != resources_seen_) {   // a new reading (or none, off): on screen
+            resources_seen_ = resources_.version();
+            signal_render();
+        }
     }
 }
 

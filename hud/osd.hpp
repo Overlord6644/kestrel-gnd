@@ -27,6 +27,8 @@
 #include "screen/refresh_sync_menu.hpp"
 #include "ui/battery_alarm.hpp"
 #include "ui/frame_rate.hpp"
+#include "ui/resources.hpp"
+#include <optional>
 #include "ui/record_on_arm.hpp"
 #include "ui/canopy.hpp"
 #include "ui/remote_config.hpp"
@@ -1014,6 +1016,7 @@ class OSD : public display::VideoListener {
         void idle_label(const char** word, const char** state, bool* ready) const;
         void draw_shade(Frame& f);               // hud_strip.cpp
         void draw_top_strip(Frame& f);
+        void draw_resources(Frame& f);           // hud_strip.cpp
         void draw_link_edge(Frame& f);
         void draw_bind(Frame& f);                // hud_lock.cpp
         void draw_arena_left(Frame& f);          // hud_arena.cpp
@@ -1040,9 +1043,16 @@ class OSD : public display::VideoListener {
         // no hold, the blocks and their colour follow the link as it is.
         kestrel_ui::LinkWarning link_warning_{0, 3000000};
         uint64_t loop_start_us_ = 0;     // when the last frame began, for pacing
-        // SYSTEM > FPS Counter (ui/frame_rate.hpp): the HUD's frames, counted by
-        // run() and drawn top right by draw_top_strip(); the OSD thread only.
+        // SYSTEM > Debug's figures: the HUD's frames (ui/frame_rate.hpp), counted by
+        // run() on the OSD thread, and this box's CPU and memory
+        // (ui/resources.hpp, on the monitor's own thread; no decoder or
+        // encoder counts here), drawn top left by draw_resources().
         kestrel_ui::FrameRate frame_rate_;
+        kestrel_ui::ResourceMonitor resources_;
+        uint64_t resources_seen_ = 0;
+        // test_set_resources(): the rate and readings drawn instead.
+        std::optional<kestrel_ui::Resources> test_resources_;
+        std::string test_rate_;
         // Render pacing (see OSD::run). An animation asked for another frame
         // (drawn 16.7 ms after the last one started, not at once); new MSP
         // data arrived (redrawn only if what the HUD shows from it changed).
@@ -1232,6 +1242,10 @@ class OSD : public display::VideoListener {
         // The renderer's measured picture rate (update_stats), for tools with no
         // renderer.
         void test_set_framerate(int fps) { osd_vars.current_framerate = fps; }
+        // SYSTEM > Debug's figures, fixed (the UI simulator's), not measured.
+        void test_set_resources(const std::string& rate, const kestrel_ui::Resources& r) {
+            test_rate_ = rate; test_resources_ = r;
+        }
         // The latency history forgotten: the next scene's figures alone.
         void test_clear_latency() { osd_vars.latency_ring.clear(); }
         // The flight controller's figures as given (nullptr: its own again).

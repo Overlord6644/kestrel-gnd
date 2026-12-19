@@ -58,10 +58,11 @@ bool set_alerts_choice(UiPreferences& p, const std::string& id, int choice, cons
 bool set_display_choice(UiPreferences& p, const std::string& id, int choice);
 
 // The SYSTEM tab's rows, for the zone the menu shows (-1: none chosen): WiFi
-// AP, Debug, FPS Counter (where HudCaps::fps_counter), then WHERE YOU FLY (a
+// AP, Debug (the card's logs where HudCaps::card_logs, and the receiver's
+// figures top left where HudCaps::fps_counter: one toggle), then WHERE YOU FLY (a
 // heading) with Amateur Licence, Area, Country, and Timezone where the country
 // has more than one zone (region_timezone_listed), then INFO (a heading) with
-// what can only be read: Build, Version, Decoder. Debug and FPS Counter are
+// what can only be read: Build, Version, Decoder. Debug is
 // ours (hud_choice); the rest external: the receiver gives the values, the
 // region's from region_choices (ui/region_controls.hpp).
 std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPreferences& p = {}, const HudCaps& hud = {});

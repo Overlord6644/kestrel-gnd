@@ -288,7 +288,7 @@ not the frame rate of a stationary UI or the capture card.
 
 `--profile` on the receiver reports UI-loop cadence, redraws and HDMI updates
 separately. Rendering is included in the configured frame budget rather than
-followed by an unconditional extra sleep. HUD > FPS Counter shows the same on
+followed by an unconditional extra sleep. SYSTEM > Debug shows the same on
 screen, in the top right corner and over the menu too: the loops of the last
 second (60 when every one makes its refresh) and the slowest one's work.
 

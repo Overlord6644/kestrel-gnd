@@ -23,6 +23,8 @@
 #include "platform/temperature.hpp"
 #include "ui/battery_alarm.hpp"
 #include "ui/frame_rate.hpp"
+#include "ui/resources.hpp"
+#include "hal/video_counts.hpp"
 #include "ui/hud_battery.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
@@ -888,6 +890,18 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         uint64_t frame_bytes = 0;
         uint64_t profile_copy_us = 0, profile_bytes = 0;
         kestrel_ui::FrameRate frame_rate;
+        // SYSTEM > Debug's figures (ui/resources.hpp): /proc and the video counts
+        // (hal/video_counts.hpp) read once a second on its own thread. The
+        // encoder's only where this receiver has one (else recordings are
+        // of the stream as it comes, and it would read 0/s).
+        const bool rec_encoder=!hal::Wave5RecEncoder::find_device().empty();
+        kestrel_ui::ResourceMonitor resources([rec_encoder] {
+            using namespace hal::video_counts;
+            return kestrel_ui::VideoCounts{(long long)decoded.load(std::memory_order_relaxed),
+                                           (long long)dropped.load(std::memory_order_relaxed),
+                                           rec_encoder?(long long)encoded.load(std::memory_order_relaxed):-1};
+        });
+        uint64_t resources_seen = 0;
         unsigned screen_source = 0;  // the air unit the screen was last told of
         while (!interrupted && !model.quit && !source_exited && !receiver.screen->failed() &&
                !receiver.decoder->failed()) {
@@ -1477,6 +1491,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // they keep up, and the slowest one's work, its sleep left out.
             if (!model.fps_counter) { frame_rate.reset(); model.backend.frame_rate.clear(); }
             else if (frame_rate.frame(ended, rendered - now)) model.backend.frame_rate = frame_rate.text();
+            resources.set_enabled(model.fps_counter);
+            if (resources.version() != resources_seen) {
+                resources_seen = resources.version();
+                model.backend.resources = resources.latest();
+            }
             if (o.profile) {
                 ++profile_loops;
                 render_us += overlay_start - render_start;

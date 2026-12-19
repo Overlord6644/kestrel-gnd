@@ -165,7 +165,7 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     caps.link_edge_warning = true;
     // ALERTS > GROUND UNIT > Battery, Battery Type and Cells, Voltage Offset: its
     // own supply warning, its reading handed in as every receiver's is
-    // (ui_update). FPS Counter: the HUD's frames (hud/osd.cpp run()).
+    // (ui_update). Resources: the HUD's frames (hud/osd.cpp run()).
     caps.receiver_battery = true;
     caps.fps_counter = true;
     // Debug: the logs on the card too (ui_save above starts and stops them).

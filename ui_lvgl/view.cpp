@@ -190,7 +190,7 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_set_size(gallery_,w,h);lv_obj_remove_flag(gallery_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(gallery_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_add_flag(gallery_,LV_OBJ_FLAG_HIDDEN);
-    // Above everything, in the top right corner the blade never reaches.
+    // SYSTEM > Debug's figures: above everything, in the top left corner the blade never reaches.
     fps_object_=lv_obj_create(screen_);lv_obj_remove_style_all(fps_object_);
     lv_obj_remove_flag(fps_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(fps_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
@@ -252,8 +252,11 @@ void View::apply_scale() {
     const int status_top = std::max(0, int(baseline - px * 1.3f));
     place(status_, 0, status_top, w, std::min(h, int(baseline + px * 1.1f)) - status_top);
     place(clock_, w / 3, 0, w / 3, int(96 * u));
-    const int fps_w = std::min(w / 2, int(w / 4 * std::max(1.0f, ui_scale_)));
-    place(fps_object_, w - fps_w, 0, fps_w, int(54 * u));
+    // Its two lines (ui/resources.hpp's layout), the second's descenders included.
+    {
+        using namespace resources_layout;
+        place(fps_object_, 0, 0, std::min(w, int(kWidth * u)), int((kBaseline + kLineStep + kSize * 0.4f) * u));
+    }
     picker_text_ = {{{1, 1, 0, 0}, {1, 1, 0, 0}}};
     // The menu's text sizes stay loaded (draw_menu: headings and the title
     // 15, help 18, values 20, tabs 21, rows 23), in menu_layout's unit.
@@ -263,6 +266,24 @@ void View::apply_scale() {
     text_.unkeep_all(); picker_warmed_ = false; warmed_for_.clear();
     gallery_signature_.clear();
     lv_obj_invalidate(screen_);
+}
+// SYSTEM > Debug's figures (ui/resources.hpp): its lines from the left edge, each
+// piece in its colour, a line too wide for the corner made smaller.
+void View::draw_resources(lv_layer_t* layer) {
+    using namespace resources_layout;
+    const float u=unit();
+    const auto& theme=hud_theme_at(model_.theme);
+    for(size_t i=0;i<resource_lines_.size();++i) {
+        std::string whole;
+        for(const auto& piece:resource_lines_[i]) whole+=piece.text;
+        if(whole.empty()) continue;
+        const float px=fit(whole,kSize*u,lv_obj_get_width(fps_object_)-2*kLeft*u);
+        float x=kLeft*u;
+        for(const auto& piece:resource_lines_[i]) {
+            text_.canvas(layer,piece.text,x,(kBaseline+kLineStep*i)*u,px,false,canopy::alert_rgb(piece.alert,theme.text),1);
+            x+=text_.canvas_advance(piece.text,px);
+        }
+    }
 }
 void View::draw_clock(lv_layer_t* layer) {
     const float u=unit(), size=24.0f*u;
@@ -460,8 +481,7 @@ void View::draw_event(lv_event_t* e) {
     else if(target==self->tricks_obj_) self->draw_tricks(layer);
     else if(target==self->library_obj_) self->draw_library(layer);
     else if(target==self->stats_obj_) self->draw_stats(layer);
-    else if(target==self->fps_object_) self->text_.canvas(layer,self->fps_text_,self->width_-18*self->unit(),32.0f*self->unit(),
-        self->fit(self->fps_text_,20.0f*self->unit(),lv_obj_get_width(self->fps_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).text,1);
+    else if(target==self->fps_object_) self->draw_resources(layer);
     else for (size_t i = 0; i < self->hud_objects_.size(); ++i) if (target == self->hud_objects_[i]) { self->draw_hud(layer, i); break; }
     // --profile: where a frame's drawing goes, by part.
     const auto& huds = self->hud_objects_;
@@ -1306,8 +1326,14 @@ void View::update(uint64_t now) {
     const auto& grid=replay?model_.backend.playback_grid:model_.backend.bf_grid;
     const bool bf=model_.bf_osd && model_.hud_visible() && (replay?model_.backend.playback_osd_fresh:model_.backend.serial.fresh(now));
     bf_.update(bf_object_,grid,bf,color(hud_theme_at(model_.theme).text));
-    const auto rate=model_.fps_counter?model_.backend.frame_rate:std::string();
-    if(rate!=fps_text_ || old_theme_!=model_.theme) {fps_text_=rate;lv_obj_invalidate(fps_object_);}
+    // SYSTEM > Debug's figures: its words made again only when what they say changes (once a second).
+    const bool res_on=model_.fps_counter, res_rec=model_.backend.media.recording;
+    if(res_on!=res_on_ || res_rec!=res_rec_ || model_.backend.frame_rate!=res_rate_ || model_.backend.resources!=res_figures_ ||
+       old_theme_!=model_.theme) {
+        res_on_=res_on; res_rec_=res_rec; res_rate_=model_.backend.frame_rate; res_figures_=model_.backend.resources;
+        resource_lines_=res_on?resource_lines(res_rate_,res_figures_,res_rec):std::vector<ResourceLine>();
+        lv_obj_invalidate(fps_object_);
+    }
     auto clock=replay?(model_.hud_visible() && model_.clock?model_.backend.playback_clock:std::string()):model_.clock_text(std::time(nullptr),now);
     auto hud_data = controller_.hud_data(now);
     if (model_.prompt != prompt_shown_ || (!prompt_shown_.empty() && prompt_theme_ != model_.theme)) {

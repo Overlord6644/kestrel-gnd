@@ -7,7 +7,7 @@ set(KESTREL_UI_SRC
     ui/model.cpp ui/controller.cpp ui/hud_data.cpp ui/preferences.cpp
     ui/receiver_controls.cpp ui/receiver_rows.cpp ui/hud_theme.cpp ui/menu_rows.cpp ui/hud_battery.cpp ui/keys.cpp ui/arena.cpp
     ui/gallery_stats.cpp ui/gallery_strip.cpp ui/sim_scenes.cpp
-    ui/canopy_slots.cpp ui/remote_config.cpp ui/overlay_track.cpp ui/overlay_player.cpp)
+    ui/canopy_slots.cpp ui/remote_config.cpp ui/overlay_track.cpp ui/overlay_player.cpp ui/resources.cpp)
 list(TRANSFORM KESTREL_UI_SRC PREPEND "${PROJECT_SOURCE_DIR}/")
 # What the model links beyond the base: zlib, for the recording's HUD overlay
 # track (ui/overlay_track.hpp), which both engines fill. Static where the
@@ -61,6 +61,9 @@ macro(kestrel_ui_tests)
         add_executable(ui_arena_test "${PROJECT_SOURCE_DIR}/ui/arena_tests.cpp")
         target_link_libraries(ui_arena_test PRIVATE kg_ui)
         add_test(NAME ui_arena COMMAND ui_arena_test)
+        add_executable(ui_resources_test "${PROJECT_SOURCE_DIR}/ui/resources_tests.cpp")
+        target_link_libraries(ui_resources_test PRIVATE kg_ui)
+        add_test(NAME ui_resources COMMAND ui_resources_test)
         # The region's and the channel page's controls, on the region's rules
         # (not in the LVGL tools' build, which has no region).
         if(TARGET kg_region)

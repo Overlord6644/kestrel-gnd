@@ -82,7 +82,11 @@ private:
     lv_obj_t* prompt_object_=nullptr;
     Prompt prompt_shown_;
     int prompt_theme_=-1;
-    std::string fps_text_;
+    // SYSTEM > Debug's figures, as drawn, and what it was made from.
+    std::vector<ResourceLine> resource_lines_;
+    bool res_on_=false, res_rec_=false;
+    std::string res_rate_;
+    Resources res_figures_;
     std::array<int,2> motion_offset_{};
     // The canopy awake and a side being picked (canopy::ease_to): the picker's
     // names fade in with wake_, and each blade lifts or sinks by lift_ (its
@@ -261,6 +265,7 @@ private:
     void drop_menu_snapshot();
     static void draw_event(lv_event_t* event);
     void draw_clock(lv_layer_t* layer);
+    void draw_resources(lv_layer_t* layer);
     // The overlay track's capture (view_overlay.cpp). Layers: the HUD
     // regions by index (0-7), the warning strips (8, 9), Betaflight's OSD (10),
     // the clock (11). What the track holds of each, to send only changes.

@@ -252,7 +252,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         for (auto& row : system_rows(zone == backend.controls.end() ? -1 : zone->second.value, menu.system,
                                      preferences(), hud_caps(now))) {
             if (row.heading) result.push_back(heading(row.name.c_str()));
-            else if (!row.external) result.push_back(std::move(row));   // Debug, FPS Counter: ours
+            else if (!row.external) result.push_back(std::move(row));   // Debug, Resources: ours
             else if (backend.controls.count(row.id)) result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "build") result.push_back(reading("build", row.name, build, row.help));
             else if (row.id == "version") result.push_back(reading("version", row.name, version, row.help));

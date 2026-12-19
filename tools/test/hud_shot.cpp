@@ -510,8 +510,9 @@ int main(int argc, char** argv) {
                     osd.test_usb_storage(s.usb_storage ? "on SD card, 31.9 GB" : "off turned off");
                 wifi_ap_test_force(s.wifi);
                 if (!was || was->theme != s.theme || was->hud != s.hud ||
-                    was->bf_osd != s.bf_osd || was->debug != s.debug)
+                    was->bf_osd != s.bf_osd || was->debug != s.debug || was->resources != s.resources)
                     osd.test_take_prefs(s.prefs());
+                osd.test_set_resources(s.ui_rate, s.res);
                 if (!s.bf_text.empty() && (!was || was->bf_text != s.bf_text)) {
                     std::vector<std::pair<std::pair<int, int>, std::string>> lines;
                     for (const auto& l : s.bf_text) lines.push_back({l.first, l.second});

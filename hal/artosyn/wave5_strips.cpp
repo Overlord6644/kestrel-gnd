@@ -1,4 +1,5 @@
 #include "hal/artosyn/wave5_strips.hpp"
+#include "hal/video_counts.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -662,7 +663,7 @@ int Wave5Strips::slot_for(int64_t pic, int k) {
             best = (int)i;
     }
     if (best < 0) return -1;
-    if (!slot_[best].given_up) incomplete_++;
+    if (!slot_[best].given_up) { incomplete_++; video_counts::add(video_counts::dropped); }
     return take(best);
 }
 
@@ -771,7 +772,7 @@ void Wave5Strips::captured(int k, unsigned index, int64_t pic, bool error) {
     last_frame_us_ = now;
     if (error) {
         errors_++;
-        if (!s.given_up) incomplete_++;
+        if (!s.given_up) { incomplete_++; video_counts::add(video_counts::dropped); }
         s.given_up = true;
     } else {
         s.got |= bit;
@@ -790,7 +791,7 @@ void Wave5Strips::captured(int k, unsigned index, int64_t pic, bool error) {
 void Wave5Strips::retire_before(int64_t pic) {
     for (Slot& s : slot_) {
         if (s.pic < 0 || s.pic >= pic) continue;
-        if (!s.given_up) incomplete_++;
+        if (!s.given_up) { incomplete_++; video_counts::add(video_counts::dropped); }
         s.given_up = true;
         if (!s.queued) s.pic = -1;
     }
@@ -881,6 +882,7 @@ void Wave5Strips::finish(Slot& s) {
     newest_ = pic;
     s.pic = -1;
     joined_++;
+    video_counts::add(video_counts::decoded);   // SYSTEM > Debug's figures
     retire_before(pic);
     out_->queue_frame(std::move(du));
 }
@@ -955,7 +957,7 @@ void Wave5Strips::run() {
         if (dropped)
             for (Slot& s : slot_) {
                 if (s.pic < 0) continue;
-                if (!s.given_up) incomplete_++;
+                if (!s.given_up) { incomplete_++; video_counts::add(video_counts::dropped); }
                 s.given_up = true;
                 if (!s.queued) s.pic = -1;
             }

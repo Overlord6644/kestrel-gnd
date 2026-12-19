@@ -49,7 +49,7 @@ row_radio_0[56] *  0.66,0.83,1,0.98    AR9311: Max Bandwidth and VRX Radio Firmw
 # SYSTEM > Area: the VRX Pro's web page sets the region too (menu caps web_region).
 row_system_04   *  0,0.84,0.34,0.98    AR9311: no web page to set the region from, so Area's help has no line for it
 # SYSTEM > WiFi AP (the row the tab opens on): the AR9311s have no access point, and their help says so.
-menu_system     *  0,0.9,0.34,0.98     AR9311: no WiFi access point (WiFi AP a fixed N/A), its help saying so
+menu_system*    *  0,0.9,0.34,0.98     AR9311: no WiFi access point (WiFi AP a fixed N/A), its help saying so
 row_system_09   *  0,0.9,0.34,0.98     AR9311: no WiFi access point (WiFi AP a fixed N/A), its help saying so
 # ARENA's latency rows: the receivers measure it differently. The VRX Pro
 # keeps a MAX, its stages ([air, dec, disp]) and a bar in four stages; the

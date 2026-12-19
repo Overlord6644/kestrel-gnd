@@ -2,6 +2,7 @@
 #pragma once
 #include "hal/vdec.hpp"
 #include "base/video_codec.hpp"
+#include "hal/video_counts.hpp"
 #include <deque>
 #include <array>
 #include <string>
@@ -90,7 +91,10 @@ class VdecV4l2 final : public Vdec {
     std::atomic<unsigned> screen_w_{0}, screen_h_{0};
     std::atomic<bool> screen_scales_down_{true};
     static inline std::atomic<int> picture_state_{0};
-    std::atomic<uint64_t> frames_{0}, dropped_{0}, last_frame_us_{0};
+    // Pictures out and pictures dropped, each also counted for SYSTEM >
+    // Resources (hal/video_counts.hpp).
+    hal::video_counts::Tally frames_{hal::video_counts::decoded}, dropped_{hal::video_counts::dropped};
+    std::atomic<uint64_t> last_frame_us_{0};
     std::atomic<uint64_t> overflows_{0}, oversized_{0}, capture_errors_{0}, peak_pending_{0}, peak_wait_us_{0};
     unsigned long oversized_in_ = 0;   // pictures past packet_bytes, refused (under mutex_)
     std::atomic<uint64_t> held_{0}, copied_{0};

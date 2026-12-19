@@ -2,6 +2,7 @@
 #include "system/flight_telemetry.hpp"
 #include "system/thumbnail.hpp"
 #include "ui/hud_data.hpp"
+#include "ui/resources.hpp"
 #include <memory>
 #include <string>
 #include <map>
@@ -212,8 +213,10 @@ struct BackendState : ReceiverState {
     std::array<uint16_t,53*20> bf_grid{};
     bool bf_available=false;
     float hud_dx=0,hud_dy=0,hud_bank=0;
-    // The FPS counter's text, from the main loop once a second (empty: hidden).
+    // SYSTEM > Debug's figures, from the main loop once a second: the UI's rate
+    // (ui/frame_rate.hpp; empty: hidden) and the rest (ui/resources.hpp).
     std::string frame_rate;
+    Resources resources;
     // This receiver's WiFi AP up (none on the Ascent image yet).
     bool wifi_ap=false;
     ChannelState channels;

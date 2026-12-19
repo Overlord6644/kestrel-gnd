@@ -1,4 +1,5 @@
 #include "hal/artosyn/wave5_rec_encoder.hpp"
+#include "hal/video_counts.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -365,6 +366,7 @@ bool Wave5RecEncoder::encode(const std::shared_ptr<DecodedUnit>& du, uint64_t us
     }
     const uint64_t took = get_time_us() - t0;
     encoded_++;
+    video_counts::add(video_counts::encoded);   // SYSTEM > Debug's figures (read only there)
     enc_us_ += took;
     enc_max_us_ = std::max(enc_max_us_, took);
     bytes_ += out.au ? out.au->size() : 0;
