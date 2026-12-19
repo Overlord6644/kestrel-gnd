@@ -120,6 +120,11 @@ int main(int argc, char** argv) {
             auto* display = lv_display_create(1920, 1080); lv_display_set_color_format(display, LV_COLOR_FORMAT_ARGB8888);
             {
                 Model model; Controller controller(model);
+                // Every frame here at one instant: the canopy's 4 Hz hold
+                // (canopy::FigureHold) would keep the RSSI changes back, and
+                // the worker would be sent nothing new. The hold's own tests:
+                // ui/preferences_tests.cpp, tools/test/flight_replay_test.cpp.
+                controller.set_figure_hold_us(0);
                 uint64_t now = monotonic_us();
                 model.backend.vrx.stamp_us = now; model.backend.vrx.connected = true; model.backend.vrx.mcs = 10;
                 model.assume_live_video(now);

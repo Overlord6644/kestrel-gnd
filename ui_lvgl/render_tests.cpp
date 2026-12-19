@@ -53,7 +53,8 @@ int main(int argc, char** argv) {
             }
             controller.key(kestrel_ui::Key::Back);
             controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
-            if (view.text_rasterizations() < 240) throw std::runtime_error("Test did not exercise changing projected text / eviction");
+            // 218 since the fast figures are held 250 ms (canopy::FigureHold): the menu and themes still churn the cache.
+            if (view.text_rasterizations() < 200) throw std::runtime_error("Test did not exercise changing projected text / eviction: " + std::to_string(view.text_rasterizations()));
             const auto warm = view.text_rasterizations();
             for (int i = 0; i < 4; ++i) {
                 controller.tick(now); view.update(now);
@@ -176,9 +177,11 @@ int main(int argc, char** argv) {
             const size_t pixel = size_t(std::lround(point.y)) * 1920 + size_t(std::lround(point.x));
             const auto empty_rung = display.pixels()[pixel];
             model.backend.flight.rssi_pct = 45; ++model.backend.flight_version;
+            now += 300000; model.backend.vrx.stamp_us = model.backend.flight.stamp_us = now;   // past the 250 ms hold (canopy::FigureHold)
             controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
             if (display.pixels()[pixel] == empty_rung) throw std::runtime_error("RSSI-only telemetry did not fill the RC gauge");
             model.backend.flight.rssi_pct = 0; ++model.backend.flight_version;
+            now += 300000; model.backend.vrx.stamp_us = model.backend.flight.stamp_us = now;
             controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
             if (display.pixels()[pixel] != empty_rung) throw std::runtime_error("RC gauge did not empty when RSSI fell to zero");
             // Static idle assets must survive theme changes and menu motion

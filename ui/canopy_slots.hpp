@@ -171,6 +171,27 @@ struct Readings {
     std::string rate_line;
 };
 
+// The readings that move with every telemetry message - the pack under
+// throttle, amps, speed, altitude, the link's figures and the video row -
+// drawn at most kFigureHoldUs apart. Each change redraws a blade, and the
+// AR9311s' recordings capture it again: in a 12-18 flight's tricks these
+// alone redrew the HUD 15-20 times a second and took kestrel-gnd past a
+// core. Four a second is still faster than a number can be read in flight.
+// What a reading is (have_, its unit, a warning) and every other reading
+// pass at once, and a change of those takes the held values anew.
+constexpr uint64_t kFigureHoldUs = 250000;
+class FigureHold {
+public:
+    void apply(Readings& r, uint64_t now);
+    // 0: no hold - the flight replay's "before" (tools/test/flight_replay_test.cpp).
+    void set_hold_us(uint64_t us) { hold_us_ = us; any_ = false; }
+private:
+    uint64_t hold_us_ = kFigureHoldUs;
+    Readings held_;
+    uint64_t at_ = 0;
+    bool any_ = false;
+};
+
 // A row's words, its pieces' text run together (icons left out): for logs and tests.
 std::string row_text(const Row& r);
 Figure figure(Field f, const Readings& r);

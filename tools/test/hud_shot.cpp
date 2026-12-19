@@ -401,6 +401,10 @@ int main(int argc, char** argv) {
         osd.set_video_mode_names(names, sky::default_fpv_mode_index(), needs);
     }
     osd.test_init();
+    // Each scene sets its readings at its shot: the 4 Hz hold would show the
+    // ones before on one engine and not the other, whose clocks step apart
+    // (the hold has its own tests: ui/preferences_tests.cpp, flight_replay_test).
+    osd.set_figure_hold_us(0);
 
     if (scenes_only) {
         // The simulator's scenes, each from the state the one before left:

@@ -652,8 +652,8 @@ int main(int argc, char** argv) {
             check(canopy::row_text(h.panels[1].content.rows[1]).find("4.4/9.7Mbps")!=std::string::npos && canopy::row_text(h.panels[1].content.rows[1]).find("42ms • 1080p60")!=std::string::npos,"Measured stream statistics and snapped camera mode");
             b.video.nslices=2; b.video.slice_ms={45,39,0,0};
             check(canopy::row_text(c.hud_data(now).panels[1].content.rows[1]).find("45|39ms • 1080p60")!=std::string::npos,"Each slice's latency, top first, as the VRX Pro");
-            b.video.nslices=1;
-            check(canopy::row_text(c.hud_data(now).panels[1].content.rows[1]).find("42ms • 1080p60")!=std::string::npos,"One slice: the picture's latency");
+            b.video.nslices=1;   // the video row is held 250 ms (canopy::FigureHold)
+            check(canopy::row_text(c.hud_data(now+300000).panels[1].content.rows[1]).find("42ms • 1080p60")!=std::string::npos,"One slice: the picture's latency");
             b.video.nslices=0;
             m.show_hud=false;
             c.tick(now+65000000);

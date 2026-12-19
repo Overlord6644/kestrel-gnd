@@ -118,13 +118,41 @@ void HudView::render(const HudData& data, HudBuffer& buffer, uint32_t slot) {
     // the others where they are as one is added).
     if (quad_masks_.size() > 1024) quad_masks_.clear();
     if (arena_layout_ && data_.arena_style) arena_theme(data_.theme);
+    if (last_buffer_ != &buffer || signatures_.size() != objects_.size()) {
+        previous_slot_ = -1; last_buffer_ = &buffer;
+        signatures_.assign(objects_.size(), {});
+    }
+    reused_ = 0;
     for (size_t i = 0; i < objects_.size(); ++i) {
+        auto key = signature(i);
+        if (previous_slot_ >= 0 && key == signatures_[i]) {
+            if (uint32_t(previous_slot_) != slot)
+                std::memcpy(buffer.region(slot, i), buffer.region(uint32_t(previous_slot_), i), layout_.regions[i].bytes());
+            reused_ |= 1u << i;
+            continue;
+        }
+        signatures_[i] = std::move(key);
         const auto& r = layout_.regions[i]; lv_draw_buf_t draw{};
         if (lv_draw_buf_init(&draw, r.width, r.height, LV_COLOR_FORMAT_ARGB8888, r.width * 4,
                              buffer.region(slot, i), r.bytes()) != LV_RESULT_OK ||
             lv_snapshot_take_to_draw_buf(objects_[i], LV_COLOR_FORMAT_ARGB8888, &draw) != LV_RESULT_OK)
             throw std::runtime_error("HUD region rendering failed");
     }
+    previous_slot_ = int(slot);
+}
+// What region draws from (draw_event): the blades their panel (the canopy's
+// or ARENA's), the status line its words; all of them the theme and switch.
+std::vector<uint8_t> HudView::signature(size_t region) const {
+    HudData relevant;
+    relevant.enabled = data_.enabled; relevant.theme = data_.theme; relevant.text_scale = data_.text_scale;
+    relevant.arena_style = data_.arena_style;
+    if (region == 2) { relevant.show_status = data_.show_status; relevant.status = data_.status; }
+    else if (region < 2) {
+        relevant.show_status = false;
+        relevant.panels[region] = data_.panels[region];
+        relevant.arena_panels[region] = data_.arena_panels[region];
+    }
+    return hud_ipc::encode(relevant);
 }
 void HudView::draw_event(lv_event_t* event) {
     auto* self = static_cast<HudView*>(lv_event_get_user_data(event));

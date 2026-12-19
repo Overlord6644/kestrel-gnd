@@ -31,6 +31,8 @@ public:
     // first word after a start, or after the FC went quiet, is none.
     bool take_arming() { const bool a = armed_edge_; armed_edge_ = false; return a; }
     HudData hud_data(uint64_t now,bool recording_snapshot=false) const;
+    // The fast readings' hold (canopy::FigureHold); 0 none - for the flight replay's comparison.
+    void set_figure_hold_us(uint64_t us) { figure_hold_.set_hold_us(us); }
     int link_warning() const { return warning_.level(); }
     std::string recording_text(uint64_t now) const;
     // REC's running time ("0:12"), "" while not recording or with ALERTS >
@@ -49,6 +51,7 @@ private:
     canopy::AircraftPresence aircraft_;   // link_visual's input, as the VRX Pro's
     uint64_t linked_us_ = 0;              // the radio last linked
     CellSag sag_;
+    mutable canopy::FigureHold figure_hold_;   // hud_data's fast readings, at most 4 a second
     // The link's health, smoothed (ARENA's gauge strip and LINK figure).
     arena::QualityAverage quality_average_;
     float link_quality_ = 0;

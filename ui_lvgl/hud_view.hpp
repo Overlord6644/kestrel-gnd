@@ -45,6 +45,17 @@ private:
     hud_ipc::Layout layout_;
     PerspectiveText text_;
     HudData data_;
+    // As VectorHud: a region whose inputs are those of the frame before is
+    // copied from it, not drawn again - a reading on the right blade no
+    // longer costs the left one and the status line.
+    std::vector<std::vector<uint8_t>> signatures_;
+    const HudBuffer* last_buffer_ = nullptr;
+    int previous_slot_ = -1;
+    uint32_t reused_ = 0;
+    std::vector<uint8_t> signature(size_t region) const;
+public:
+    uint32_t reused_regions() const override { return reused_; }
+private:
     lv_obj_t* screen_ = nullptr;
     std::array<lv_obj_t*, 3> objects_{};
     static void draw_event(lv_event_t* event);

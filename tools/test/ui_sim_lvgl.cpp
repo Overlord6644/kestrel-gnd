@@ -54,6 +54,8 @@ int main(int argc, char** argv) {
         // its tab opened from the picker as a pilot would, then settled;
         // a scenario's steps put on at their times.
         Display display(w, h, ""); Model model; model.ui_scale=scale; Controller controller(model);
+        // No 4 Hz hold, as the VRX Pro's sim (tools/test/hud_shot.cpp).
+        controller.set_figure_hold_us(0);
         View view(controller, w, h, argv[1]); uint64_t now = monotonic_us();
         using sim::Link;
         // As the app starts its model (app/ascent_main.cpp), with the

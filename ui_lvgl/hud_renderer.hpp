@@ -11,6 +11,9 @@ public:
     virtual void render(const HudData& data, HudBuffer& buffer, uint32_t slot) = 0;
     virtual size_t cache_bytes() const = 0;
     virtual uint64_t rasters() const = 0;
+    // The regions the last render copied from the frame before, unchanged
+    // (their inputs were the same): no need to compare their pixels.
+    virtual uint32_t reused_regions() const { return 0; }
 };
 // scale: the UI scale in tenths (5..20), fixed for the renderer's life: its
 // layout, its baked ground and its text all follow it. A new scale is a new

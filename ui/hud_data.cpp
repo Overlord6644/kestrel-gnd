@@ -245,6 +245,7 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
                               // the rate it measures each second (hud/hud_canopy.cpp),
                               // none once a second has passed without one.
                               int(v.height), v.stamp_us && now - v.stamp_us < 1000000 ? int(v.fps) : 0);
+    figure_hold_.apply(r, now);
     const auto spots = canopy::content(m.canopy_layout, r);
     left.content = spots[0]; right.content = spots[1];
     // ARENA in place of the canopy, as on the VRX Pro (hud_arena.cpp).

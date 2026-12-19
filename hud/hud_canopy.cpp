@@ -321,6 +321,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         rd.rate_line = kestrel_ui::rate_line(in.mbps, in.link_mbps, in.have_lat ? in.lat_med_ms : -1.0f,
                                              in.lat_slice_ms, in.lat_nslices, in.v_h, in.fps);
     }
+    canopy_hold_.apply(rd, now_us);
     const auto spots = canopy::content(prefs_.canopy_layout, rd);
     // Each reading's brightness: the panel's, and 0.75 more from a flight
     // controller gone quiet.

@@ -26,6 +26,10 @@ private:
     std::vector<std::vector<uint8_t>> signatures_;
     const HudBuffer* last_buffer_ = nullptr;
     int previous_slot_ = -1;
+    uint32_t reused_ = 0;
+public:
+    uint32_t reused_regions() const override { return reused_; }
+private:
     static void draw_event(lv_event_t* event);
     void draw(lv_layer_t* layer, size_t region);
     void line(lv_layer_t* layer, float x1, float y1, float x2, float y2, float alpha = 0.65f, float width = 1);

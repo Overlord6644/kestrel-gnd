@@ -185,7 +185,15 @@ struct HudClient::Impl {
     struct Dying { pid_t pid; uint64_t since; bool killed; };
     std::vector<Dying> dying;
     Impl(int w, int h, std::string a, std::string e, int s, bool ar) : width(w), height(h), scale(std::clamp(s, 5, 20)),
-        arena(ar), assets(std::move(a)), executable(std::move(e)) { start(); }
+        arena(ar), assets(std::move(a)), executable(std::move(e)),
+        metrics(executable.size() >= 7 && executable.compare(executable.size() - 7, 7, "-vector") == 0) { start(); }
+    // HudData::metrics is the vector HUD's alone: the canopy (and ARENA)
+    // draw from the panels' content. Sent to the canopy renderer they only
+    // made it draw the same pixels again - in the 12-18 flight, PACK,
+    // CURRENT, SPEED and ALTITUDE changes were most of its 13-19 draws a
+    // second, ~50% of a core.
+    bool metrics = false;
+    HudData without_metrics;
     static int setup_of(int tenths, bool arena) { return tenths * 2 + (arena ? 1 : 0); }
     ~Impl() {
         stop();
@@ -341,7 +349,12 @@ void HudClient::update(const HudData& data, uint64_t now) {
             s.releases.erase(s.releases.begin() + i);
         }
         if (s.setup) {
-            auto wire = hud_ipc::encode(data);
+            const HudData* sent_data = &data;
+            if (!s.metrics) {
+                s.without_metrics = data; s.without_metrics.metrics.clear();
+                sent_data = &s.without_metrics;
+            }
+            auto wire = hud_ipc::encode(*sent_data);
             if (wire != s.last_sent) {
                 const uint64_t seq = s.sequence + 1;
                 if (hud_ipc::send(s.socket, hud_ipc::Type::Data, seq, wire)) {
@@ -349,8 +362,8 @@ void HudClient::update(const HudData& data, uint64_t now) {
                     s.sequence = s.sent = seq; s.last_sent = std::move(wire);
                     if (data.panels[0].debug) {
                         ++s.trace_sent;
-                        if (s.trace_last) hud_changes(*s.trace_last, data, s.trace_why);
-                        s.trace_last = data;
+                        if (s.trace_last) hud_changes(*s.trace_last, *sent_data, s.trace_why);
+                        s.trace_last = *sent_data;
                     }
                 }
             }

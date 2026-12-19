@@ -62,7 +62,13 @@ void write_content(Writer& w, const canopy::PanelContent& c) {
         small(f.alert, 2); w.flag(f.blink); w.flag(f.stale);
     }
     for (const auto& t : c.tracks) {
-        w.flag(t.shown); w.text(t.label); w.fraction(std::clamp(t.level, 0.0f, 1.0f));
+        // The level as its segments show it (HudView::track lights
+        // int(level * segments + 0.5)): a reading that moves within a segment,
+        // as SAG does with every voltage sample, is no new frame - each one
+        // cost the renderer a whole HUD drawn and compared, ~30 ms, 30-50 a second.
+        const float level = std::clamp(t.level, 0.0f, 1.0f);
+        const int lit = t.segments > 0 ? std::clamp(int(level * t.segments + 0.5f), 0, t.segments) : 0;
+        w.flag(t.shown); w.text(t.label); w.fraction(t.segments > 0 ? float(lit) / float(t.segments) : level);
         small(t.segments, 40); small(int(t.color), 1); small(t.alert, 2); small(t.link_alert, 2);
         w.flag(t.blink); w.flag(t.stale);
     }

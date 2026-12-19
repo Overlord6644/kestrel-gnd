@@ -97,6 +97,26 @@ std::string row_text(const Row& r) {
     return out;
 }
 
+void FigureHold::apply(Readings& r, uint64_t now) {
+    const Readings& h = held_;
+    const bool same_kind = any_ &&
+        r.fc_fresh == h.fc_fresh && r.per_cell == h.per_cell &&
+        r.have_cell_v == h.have_cell_v && r.have_pack_v == h.have_pack_v && r.have_amps == h.have_amps &&
+        r.have_speed == h.have_speed && r.have_alt == h.have_alt && r.have_rc == h.have_rc &&
+        (r.dist_m < 0) == (h.dist_m < 0) && (r.snr_db < 0) == (h.snr_db < 0) &&
+        r.batt_alert == h.batt_alert && r.link_warn == h.link_warn && r.supply_alert == h.supply_alert;
+    if (!same_kind || now < at_ || now - at_ >= hold_us_) {
+        held_ = r; at_ = now; any_ = true;
+        return;
+    }
+    r.cell_v = h.cell_v; r.pack_v = h.pack_v; r.amps = h.amps;
+    r.speed_kmh = h.speed_kmh; r.alt_m = h.alt_m;
+    r.cell_level = h.cell_level; r.sag_level = h.sag_level;
+    r.dist_m = h.dist_m; r.snr_db = h.snr_db; r.rc_level = h.rc_level;
+    r.range_norm = h.range_norm; r.vrx_volts = h.vrx_volts;
+    r.rate_line = h.rate_line;
+}
+
 Figure figure(Field f, const Readings& r) {
     Figure out;
     if (f == Field::None) return out;

@@ -579,6 +579,8 @@ class OSD : public display::VideoListener {
         char     canopy_tag_old_[24] = {0};
         // The SAG track's 10 s average of the cell (ui/hud_battery.hpp).
         kestrel_ui::CellSag canopy_sag_;
+        // The fast readings, drawn at most 4 a second (ui/canopy_slots.hpp).
+        canopy::FigureHold canopy_hold_;
         // Link-acquired sweep. Zero until the radio has linked at least once,
         // which is also what says "do not draw the panels yet".
         bool     canopy_link_prev_  = false;
@@ -1229,6 +1231,9 @@ class OSD : public display::VideoListener {
         void capture_overlay(Frame& f);
         std::unique_ptr<HudOverlay, HudOverlayFree> overlay_{hud_overlay_new()};
     public:
+        // The canopy's fast readings' hold (canopy::FigureHold); 0 none: the UI
+        // simulator, whose scenes set their readings at the shot.
+        void set_figure_hold_us(uint64_t us) { canopy_hold_.set_hold_us(us); }
         void test_init();
         void test_frame();
         void set_frame_hook(std::function<void(int w, int h)> fn) { frame_hook_ = std::move(fn); }

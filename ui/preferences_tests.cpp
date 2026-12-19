@@ -152,6 +152,20 @@ int main() {
                   !spots[0].figures[2].shown && spots[0].rows[1].icon == canopy::RowIcon::Goggles,
                   "The default layout: the canopy as it always was");
         }
+        {   // The fast readings, at most 4 a second (canopy::FigureHold).
+            canopy::FigureHold hold; canopy::Readings r;
+            r.fc_fresh = r.have_cell_v = r.have_amps = true; r.cell_v = 3.90f; r.amps = 10;
+            hold.apply(r, 1000000);
+            canopy::Readings b = r; b.cell_v = 3.80f; b.amps = 30; b.timer_s = 7;
+            hold.apply(b, 1100000);
+            check(b.cell_v == 3.90f && b.amps == 10 && b.timer_s == 7, "Within 250 ms the pack and amps hold; the timer passes");
+            canopy::Readings w = b; w.cell_v = 3.50f; w.batt_alert = 1;
+            hold.apply(w, 1150000);
+            check(w.cell_v == 3.50f, "A warning takes the reading at once");
+            canopy::Readings c = w; c.cell_v = 3.40f;
+            hold.apply(c, 1400000);
+            check(c.cell_v == 3.40f, "After 250 ms the reading moves");
+        }
         {   // The configurator's requests (ui/remote_config.hpp).
             using namespace kestrel_ui::remote_config;
             std::vector<std::pair<std::string, std::string>> c; std::string why;

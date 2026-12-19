@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
                         for (size_t i = 0; i < view.layout().regions.size(); ++i) {
                             const auto& r = view.layout().regions[i];
                             f.damage[i] = last_slot < 0 ? Rect{0, 0, r.width, r.height}
+                                : (view.reused_regions() >> i & 1u) ? Rect{}
                                 : changed_area(buffer->region(uint32_t(last_slot), i), buffer->region(uint32_t(slot), i), r.width, r.height);
                             if (!f.damage[i].empty()) f.changed_regions |= 1u << i;
                         }
