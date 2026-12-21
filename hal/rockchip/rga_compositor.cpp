@@ -21,7 +21,9 @@ bool RgaCompositor::available() {
 bool RgaCompositor::init(int screen_w, int screen_h, const std::vector<int>& enc_fds) {
     deinit();
     w_ = screen_w; h_ = screen_h;
-    const int size = w_ * h_ * 3 / 2;
+    // The encoder's layout (MppH264Encoder::ver_stride): CbCr after the height
+    // rounded up to 16 rows.
+    const int size = w_ * enc_rows() * 3 / 2;
     for (int fd : enc_fds) {
         rga_buffer_handle_t h = importbuffer_fd(fd, size);
         if (!h) {
@@ -109,7 +111,7 @@ bool RgaCompositor::compose(const ScreenPair& pair, int osd_fd, uint32_t osd_str
     const uint64_t t0 = get_time_us();
     im_rect full = {0, 0, w_, h_};
 
-    rga_buffer_t dst = wrapbuffer_handle(enc_[enc_idx], w_, h_, RK_FORMAT_YCbCr_420_SP, w_, h_);
+    rga_buffer_t dst = wrapbuffer_handle(enc_[enc_idx], w_, h_, RK_FORMAT_YCbCr_420_SP, w_, enc_rows());
 
     // The video layer, as the plane showed it.
     rga_buffer_t src;

@@ -39,7 +39,11 @@ bool MppH264Encoder::init(int width, int height, int fps, int bitrate_bps, bool 
     mpp_enc_cfg_set_s32(cfg, "prep:width",        w_);
     mpp_enc_cfg_set_s32(cfg, "prep:height",       h_);
     mpp_enc_cfg_set_s32(cfg, "prep:hor_stride",   w_);
-    mpp_enc_cfg_set_s32(cfg, "prep:ver_stride",   h_);
+    // Rows to the CbCr plane: the height rounded up to 16. The encoder reads
+    // whole 16-row macroblocks: with 1080 it read 8 rows past the CbCr plane's
+    // end, past the buffer (a suspect in the Sphere Link's freezes with the
+    // screen encoder on, not proven). The compositor writes to the same layout.
+    mpp_enc_cfg_set_s32(cfg, "prep:ver_stride",   ver_stride());
     mpp_enc_cfg_set_s32(cfg, "prep:format",       MPP_FMT_YUV420SP);
     if (bt601) {
         mpp_enc_cfg_set_s32(cfg, "prep:colorspace", MPP_FRAME_SPC_SMPTE170M);
@@ -104,7 +108,7 @@ bool MppH264Encoder::init(int width, int height, int fps, int bitrate_bps, bool 
         if (pkt) mpp_packet_deinit(&pkt);
     }
 
-    frame_size_ = (size_t)w_ * h_ * 3 / 2;    // NV12
+    frame_size_ = (size_t)w_ * ver_stride() * 3 / 2;    // NV12
     MppBufferGroup grp = nullptr;
     if (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_ION)) {
         printf("MppEnc: buffer group alloc failed\n");
@@ -153,7 +157,7 @@ bool MppH264Encoder::encode_external(void* mpp_buffer, const std::function<void(
     mpp_frame_set_width(frame, w_);
     mpp_frame_set_height(frame, h_);
     mpp_frame_set_hor_stride(frame, w_);
-    mpp_frame_set_ver_stride(frame, h_);
+    mpp_frame_set_ver_stride(frame, ver_stride());
     mpp_frame_set_fmt(frame, MPP_FMT_YUV420SP);
     mpp_frame_set_buffer(frame, fbuf);
     mpp_frame_set_eos(frame, 0);
