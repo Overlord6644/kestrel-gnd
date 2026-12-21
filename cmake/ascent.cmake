@@ -40,7 +40,8 @@ add_library(kg_region STATIC region/zones.cpp region/zones_data.cpp region/fpv_r
 target_link_libraries(kg_region PUBLIC kg_base)
 add_library(kg_motion STATIC motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
 target_link_libraries(kg_motion PUBLIC kg_base)
-add_library(kg_msp STATIC msp/msp_osd.cpp msp/msp_telem.cpp)
+add_library(kg_msp STATIC msp/msp_osd.cpp msp/msp_telem.cpp
+            wyvern/telemetry/craft_feed.cpp wyvern/telemetry/craft_view.c wyvern/telemetry/mavlink.c)
 target_link_libraries(kg_msp PUBLIC kg_motion)
 add_library(kg_radio STATIC radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio/ar8030_link_bind.cpp
     radio/ar8030_link_air.cpp radio/ar8030_link_rf.cpp radio/ar8030_link_stats.cpp radio/ar8030_link_video.cpp

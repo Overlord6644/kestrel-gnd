@@ -10,6 +10,12 @@
 #include "radio/ar8030_link.hpp"
 #include "radio/bb_watchdog.hpp"
 #include "radio/model.hpp"
+#include "kestrel_gnd_features.h"
+#if KESTREL_BOARD_SPHERELINK
+#include <cstdlib>
+#include "radio/rtp_link.hpp"
+#include "wyvern/telemetry/craft_feed.hpp"
+#endif
 
 #include <chrono>
 #include <thread>
@@ -87,6 +93,19 @@ void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
                radio::StripVideo::MakeDecoder strip_decoder,
                std::function<std::unique_ptr<hal::StripJoiner>()> strip_joiner,
                analog::Receiver* analog) {
+#if KESTREL_BOARD_SPHERELINK
+    // Its radio is the system's (APFPV or WFB-ng): the video comes as RTP.
+    (void)cfg; (void)settings; (void)slot; (void)port; (void)strip_decoder; (void)strip_joiner; (void)analog;
+    const char* p = getenv("KESTREL_RTP_PORT");
+    const char* t = getenv("KESTREL_TELEMETRY_PORT");
+    telemetry::CraftFeed::instance().start(t ? atoi(t) : 14570, [osd] { if (osd) osd->signal_render(); });
+    radio::RtpLink rtp(model, codec, vdec, stop, p ? atoi(p) : 5600);
+    DvrSink rtp_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
+    rtp.add_video_sink(&rtp_sink);
+    rtp.run();
+    telemetry::CraftFeed::instance().stop();
+    return;
+#endif
     while (!*stop) {
         if (analog && analog->wants_analog()) {
             // The HD link has closed the radio: the analog session reloads it
