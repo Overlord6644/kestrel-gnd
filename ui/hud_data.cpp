@@ -249,6 +249,9 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     figure_hold_.apply(r, now);
     const auto spots = canopy::content(m.canopy_layout, r);
     left.content = spots[0]; right.content = spots[1];
+    // A host that knows more of the craft than the backend (the craft's own
+    // telemetry) fills the blades its own way: Model::panel_rows.
+    if (m.panel_rows) m.panel_rows(data, now);
     // ARENA in place of the canopy, as on the VRX Pro (hud_arena.cpp).
     if ((data.arena_style = m.arena_style())) {
         for (auto& p : data.panels) p.visible = false;

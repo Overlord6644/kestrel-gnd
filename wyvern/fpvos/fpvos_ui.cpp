@@ -1,0 +1,402 @@
+#define FPVOS_UI_BUILD
+#include "wyvern/fpvos/fpvos_ui.h"
+#include "wyvern/fpvos/air_settings.hpp"
+#include "wyvern/instruments/ring_map.hpp"
+#include "wyvern/fpvos/soft_canvas.hpp"
+
+#include "base/settings.hpp"
+#include "wyvern/instruments/instruments.hpp"
+#include "lvgl.h"
+#include "ui/controller.hpp"
+#include "ui/canopy.hpp"
+#include "ui/menu_rows.hpp"
+#include "ui/hud_theme.hpp"
+#include "ui/preferences.hpp"
+#include "ui_lvgl/view.hpp"
+
+#include "wyvern/telemetry/craft_view.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <mutex>
+
+using namespace kestrel_ui;
+
+namespace {
+
+std::string g_error;
+
+// The picture LVGL draws the screens into: straight alpha.
+struct Screen {
+    std::vector<uint32_t> pixels = std::vector<uint32_t>((size_t)FUI_W * FUI_H);
+    lv_display_t* display = nullptr;
+    bool changed = false;
+    Screen() {
+        display = lv_display_create(FUI_W, FUI_H);
+        lv_display_set_color_format(display, LV_COLOR_FORMAT_ARGB8888);
+        lv_display_set_buffers(display, pixels.data(), nullptr, (uint32_t)(pixels.size() * 4), LV_DISPLAY_RENDER_MODE_DIRECT);
+        lv_display_set_user_data(display, this);
+        lv_display_set_flush_cb(display, [](lv_display_t* d, const lv_area_t*, uint8_t*) {
+            static_cast<Screen*>(lv_display_get_user_data(d))->changed = true;
+            lv_display_flush_ready(d);
+        });
+    }
+    ~Screen() { lv_display_delete(display); }
+};
+
+struct Ui {
+    Settings settings;
+    Screen screen;
+    Model model;
+    Controller controller{model};
+    std::unique_ptr<View> view;
+    SoftCanvas instruments;
+    std::unique_ptr<RingLayer> map;      // the ring map: kestrel-gnd's, as on the VRX
+    float g_max = 0;                     // since the program started
+    std::vector<uint32_t> out = std::vector<uint32_t>((size_t)FUI_W * FUI_H);
+    uint64_t drawn_at = 0, lvgl_at = 0, instruments_at = 0;
+    bool had_instruments = false;
+
+    std::mutex lock;                     // the craft, from the network's thread
+    craft_view craft;
+    AirSettings air;
+    mav_in in{};
+    uint64_t heard = 0, shown = 0, now = 0;
+    std::atomic<uint64_t> frames{0}, frame_at{0};
+    uint64_t frames_seen = 0;
+
+    Ui(const std::string& assets) : instruments(FUI_W, FUI_H, assets + "/menu-fonts") {
+        craft_view_init(&craft);
+        view = std::make_unique<View>(controller, FUI_W, FUI_H, assets + "/1920x1080");
+        const char* pack = getenv("FUI_MAP_PACK");                 // else pcpilot's own: <pcpilot>/maps
+        map = std::make_unique<RingLayer>(pack && pack[0] ? pack : assets + "/../../maps/swisstopo.mbtiles");
+    }
+};
+std::unique_ptr<Ui> g;
+
+std::string joined(const std::vector<std::string>& parts) {
+    std::string s;
+    for (const auto& p : parts) s += (s.empty() ? "" : " \xe2\x80\xa2 ") + p;
+    return s;
+}
+
+// The canopies as the pilot asked: the left one the craft only, the right one
+// the link and this receiver. Filled into fpvOS's own spots (ui/canopy_slots.hpp)
+// after its layout: fpvOS draws and lines them up the same on every engine.
+void panel_rows(Ui& u, HudData& d, uint64_t now) {
+    craft_view v;
+    {
+        std::lock_guard<std::mutex> hold(u.lock);
+        v = u.craft;
+    }
+    const int64_t t = (int64_t)now;
+    char b[96];
+    auto num = [&](const char* fmt, double x) { snprintf(b, sizeof(b), fmt, x); return std::string(b); };
+    auto& left = d.panels[0].content;
+    auto& right = d.panels[1].content;
+    const bool air = view_fresh(v.air_at, t);
+    const auto& video = u.model.backend.video;
+    const bool pictures = video.stamp_us && now - video.stamp_us < 2000000;
+    if (view_fresh(v.craft_at, t) && std::isfinite(v.g)) u.g_max = std::max(u.g_max, std::fabs(v.g));
+    // A row: its icon, then its pieces with a bullet between them. Written as
+    // fpvOS writes its own rows: the value first, its unit against it ("45C",
+    // "25mW", "12ms"), a word after a count ("17 SAT"); "--" for the value
+    // not known.
+    auto row = [](canopy::RowIcon icon, std::vector<std::pair<std::string, int>> parts) {
+        canopy::Row r;
+        r.shown = true;
+        r.icon = icon;
+        for (size_t i = 0; i < parts.size(); i++) {
+            if (i) {
+                canopy::RowPart bullet;
+                bullet.kind = canopy::RowPart::Kind::Bullet;
+                bullet.text = "\xE2\x80\xA2";
+                bullet.gap = 10;
+                r.parts.push_back(bullet);
+            }
+            canopy::RowPart p;
+            p.text = parts[i].first;
+            p.alert = parts[i].second;
+            p.gap = i ? 10 : 0;
+            r.parts.push_back(p);
+        }
+        return r;
+    };
+    auto track = [](std::string label, bool known, float level, int alert) {
+        canopy::Track k;
+        k.shown = true;
+        k.label = std::move(label);
+        k.level = known ? std::clamp(level, 0.0f, 1.0f) : 0;
+        k.segments = canopy::kSegmentsMain;
+        k.alert = alert;
+        k.stale = !known;
+        return k;
+    };
+    // left, the craft: fpvOS's pack figures (volts, amps) stay; the RC link
+    // (ELRS, as the flight controller reports it) as the track; the pack used
+    // and the satellites, then the camera's own state
+    const bool rc = view_fresh(v.rc_at, t) && v.rc_signal >= 0 && v.rc_signal <= 100;
+    left.tracks[0] = track(rc ? "RC " + std::to_string(v.rc_signal) + "%" : "RC --", rc, rc ? v.rc_signal / 100.0f : 0,
+                           rc && v.rc_signal < 20 ? 2 : rc && v.rc_signal < 40 ? 1 : 0);
+    const bool sats = view_fresh(v.gps_at, t);
+    left.rows[0] = row(canopy::RowIcon::Drone,
+                       {{view_fresh(v.battery_at, t) && v.mah > 0 ? std::to_string(v.mah) + "mAh" : "--mAh", 0},
+                        {sats ? std::to_string(v.sats) + " SAT" : "-- SAT", sats && v.sats < 6 ? 2 : 0}});
+    const bool cpu = air && v.cpu >= 0, soc = air && v.temperature != 127;
+    std::vector<std::pair<std::string, int>> cam = {
+        {(cpu ? std::to_string(v.cpu) : "--") + "% CPU", cpu && v.cpu >= 95 ? 2 : cpu && v.cpu >= 85 ? 1 : 0},
+        {(soc ? std::to_string(v.temperature) : "--") + "C SOC", soc ? canopy::temperature_alert((float)v.temperature) : 0}};
+    if (air && v.night) cam.push_back({"NIGHT", 0});
+    left.rows[1] = row(canopy::RowIcon::Drone, cam);
+    // right, the video link (OpenIPC) only. Big: the margin left - where aalink's
+    // quality stands between its lowest rung's threshold (22 %: under it there
+    // is no slower MCS to fall back on, the picture breaks) and its top one
+    // (62 %), the 8812CU's rows in aalink.conf - with the packets lost beside it.
+    // The tracks: the receiver's two antennas. Rows: what the air unit sends,
+    // then what arrives here.
+    const bool link = view_fresh(v.link_at, t);
+    constexpr int kFloor = 22, kTop = 62;
+    canopy::Figure margin;
+    margin.shown = true;
+    margin.unit = "% LINK";
+    if (air && v.signal_ground != 255) {
+        const int m = std::clamp((v.signal_ground - kFloor) * 100 / (kTop - kFloor), 0, 100);
+        margin.known = true;
+        margin.value = std::to_string(m);
+        margin.alert = m < 15 ? 2 : m < 35 ? 1 : 0;
+    }
+    right.figures[0] = margin;
+    canopy::Figure loss;
+    loss.shown = true;
+    loss.known = link;
+    loss.value = link ? num("%.1f", v.loss / 10.0) : "--";              // per mille from the VRX
+    loss.unit = "% LOSS";
+    right.figures[1] = loss;
+    right.figures[2] = canopy::Figure{};
+    // 255: the VRX does not know (no camera); the tracks take 0..1 only
+    const bool ant_a = link && v.signal_a >= 0 && v.signal_a <= 100;
+    const bool ant_b = link && v.signal_b >= 0 && v.signal_b <= 100;
+    right.tracks[0] = track(ant_a ? "ANT A " + std::to_string(v.signal_a) + "%" : "ANT A --", ant_a, v.signal_a / 100.0f, 0);
+    right.tracks[1] = track(ant_b ? "ANT B " + std::to_string(v.signal_b) + "%" : "ANT B --", ant_b, v.signal_b / 100.0f, 0);
+    right.rows[0] = row(canopy::RowIcon::Drone,
+                        {{(air && v.mcs != 255 ? std::to_string(v.mcs) : "--") + " MCS", 0},
+                         // its power in dBm, shown in mW as fpvOS shows its own ("25mW")
+                         {air && std::isfinite(v.power) ? std::to_string((int)std::lround(std::pow(10.0f, v.power / 10))) + "mW" : "--mW", 0},
+                         {u.model.backend.link.video_mbps > 0.05f ? num("%.1fMbps", u.model.backend.link.video_mbps) : "--Mbps", 0}});
+    right.rows[1] = row(canopy::RowIcon::Goggles,
+                        {{pictures && video.height > 0
+                              ? std::to_string(video.height) + "p" + (video.fps > 0 ? std::to_string(video.fps) : "")
+                              : "--", 0},
+                         {pictures && video.latency_ms > 0 ? num("%.0fms", video.latency_ms) : "--ms", 0}});
+    // the flight mode as the right blade's word, when fpvOS has none to say
+    if (d.panels[1].state.empty() && view_fresh(v.craft_at, t) && v.mode[0]) {
+        d.panels[1].state = v.mode;
+        d.panels[1].state_opacity = 1;
+    }
+}
+
+int fresh(int64_t at, uint64_t now) { return view_fresh(at, (int64_t)now); }
+
+void flight(const craft_view& v, uint64_t now, BfTelem& t) {
+    t = BfTelem{};
+    if (!fresh(v.heard_at, now)) return;
+    if (fresh(v.armed_at, now)) t.arm = v.armed;
+    if (fresh(v.battery_at, now) && v.volts > 0.5f) {
+        t.have_pack_v = true;
+        t.have_amps = std::isfinite(v.amps);
+        t.pack_v = v.volts;
+        t.amps = v.amps;
+        t.have_cell_v = v.cells > 0;
+        t.cell_v = v.cells > 0 ? v.volts / (float)v.cells : 0;
+        t.have_batt_pct = v.left >= 0;
+        t.batt_pct = v.left;
+    }
+    if (fresh(v.altitude_at, now)) { t.have_alt = true; t.alt_m = v.altitude; }
+    if (fresh(v.speed_at, now)) { t.have_speed = true; t.speed_kmh = v.speed * 3.6f; }
+    if (fresh(v.gps_at, now)) { t.have_gps = true; t.gps_fix = v.fix >= 3 ? 2 : v.fix == 2; t.sats = v.sats; }
+    if (fresh(v.craft_at, now) && v.mode[0]) {
+        t.have_mode = true;
+        std::strncpy(t.mode, v.mode, sizeof(t.mode) - 1);
+    }
+    if (fresh(v.rc_at, now) && v.rc_signal >= 0) { t.have_rssi = true; t.rssi_pct = v.rc_signal; }
+    t.stamp_us = (uint64_t)v.heard_at;
+}
+
+void state(Ui& u, const craft_view& v, uint64_t now) {
+    BackendState& b = u.model.backend;
+    const uint64_t frame = u.frame_at.load(), frames = u.frames.load();
+    const bool video = frame && now - frame < 2000000;
+
+    flight(v, now, b.flight);
+    b.media.video_monitored = true;
+    b.media.video_stamp_us = frame;
+    b.vrx.connected = video || fresh(v.heard_at, now);
+    b.vrx.stamp_us = b.vrx.connected ? now : 0;
+    const bool air = fresh(v.air_at, now);
+    // the link is up with the camera or its pictures, not with the VRX alone:
+    // until then fpvOS shows its idle screen, no HUD
+    b.vrx.mcs = air && v.mcs != 255 ? v.mcs : air || video ? 0 : -1;
+    b.link.vtx_temperature_valid = air && v.temperature != 127;
+    b.link.vtx_temperature_c = (float)v.temperature;
+    b.link.air_live_dbm = air && std::isfinite(v.power) ? (int)std::lround(v.power) : 0;
+    b.link.air_power_mw = air && std::isfinite(v.power) ? (int)std::lround(std::pow(10.0f, v.power / 10)) : 0;
+    b.controls.clear();
+    {
+        std::lock_guard<std::mutex> hold(u.lock);
+        u.air.update(b, air, now);
+    }
+    b.link_level = fresh(v.link_at, now) && v.level <= 2 ? v.level : video && now - frame < 400000 ? 0 : -1;
+    if (frames != u.frames_seen) {
+        u.frames_seen = frames;
+        u.model.reveal.picture(now, true, b.link.video_mbps, 0);
+    }
+    u.model.reveal.tick(now, true);
+}
+
+void compose(Ui& u) {
+    const auto& below = u.instruments.pixels();
+    const auto& above = u.screen.pixels;
+    for (size_t i = 0; i < u.out.size(); i++) {
+        const uint32_t s = above[i], a = s >> 24;
+        if (!a) { u.out[i] = below[i]; continue; }
+        if (a == 255) { u.out[i] = s; continue; }
+        const uint32_t d = below[i], k = 255 - a;
+        uint32_t o = std::min(255u, a + ((d >> 24) * k + 127) / 255) << 24;
+        for (int c = 0; c < 24; c += 8)
+            o |= std::min(255u, (((s >> c) & 255) * a + ((d >> c) & 255) * k + 127) / 255) << c;
+        u.out[i] = o;
+    }
+}
+
+}  // namespace
+
+int fui_open(const char* assets, const char* settings, FuiApply apply, FuiSend send, void* ctx) {
+    static bool once;
+    try {
+        if (!once) lv_init();
+        once = true;
+        g = std::make_unique<Ui>(assets);
+        Ui& u = *g;
+        u.settings.load(settings);
+        MenuCaps& m = u.model.menu;
+        m.live_preferences = true;
+        m.hud.instruments = true;
+        m.hud.styles = canopy_arena_styles();
+        m.own_lists = true;
+        m.radio.channel = m.radio.power = m.radio.max_bw = false;
+        m.video.scene = false;
+        m.video.max_exposure = true;
+        u.model.set_preferences(load_preferences(u.settings));
+        u.model.panel_rows = [&u](HudData& d, uint64_t now) { panel_rows(u, d, now); };
+        u.controller.save_preferences = [&u](const UiPreferences& p) { store_preferences(u.settings, p); u.settings.flush(); };
+        if (send) u.air.send = [send, ctx](const uint8_t* f, int n) { send(ctx, f, n); };
+        u.controller.apply_receiver = [&u, apply, ctx](const std::string& id, int value) -> std::string {
+            if (u.air.knows(id)) {
+                std::lock_guard<std::mutex> hold(u.lock);
+                return u.air.apply(id, value);
+            }
+            const char* said = apply ? apply(ctx, id.c_str(), value) : nullptr;
+            if (!said) throw std::runtime_error("Not possible from here yet");
+            return said;
+        };
+        return 0;
+    } catch (const std::exception& e) {
+        g_error = e.what();
+        g.reset();
+        return -1;
+    }
+}
+
+const char* fui_error(void) { return g_error.c_str(); }
+void fui_close(void) { g.reset(); }
+
+void fui_telemetry(const uint8_t* p, int n, uint64_t now) {
+    if (!g) return;
+    Ui& u = *g;
+    std::lock_guard<std::mutex> hold(u.lock);
+    u.now = now;
+    mav_feed(&u.in, p, n, [](void* ctx, const struct mav_frame* f) {
+        Ui& u = *static_cast<Ui*>(ctx);
+        u.air.frame(*f);
+        if (craft_view_frame(&u.craft, f, (int64_t)u.now)) u.heard++;
+    }, &u);
+}
+
+void fui_frame(uint64_t now) {
+    if (!g) return;
+    g->frame_at = now;
+    g->frames++;
+}
+
+void fui_facts(const FuiFacts* f, uint64_t now) {
+    if (!g) return;
+    Model& m = g->model;
+    BackendState& b = m.backend;
+    b.link.video_mbps = (float)f->mbps;
+    b.video = {g->frame_at.load(), f->width, f->height, f->fps, -1, -1};
+    b.media.recording_known = true;
+    b.media.recording = f->recording;
+    b.media.recording_id = f->recording_name ? f->recording_name : "";
+    if (f->version) m.version = f->version;
+    (void)now;
+}
+
+void fui_key(FuiKey key, int repeat) {
+    static const Key keys[] = {Key::Menu, Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Back};
+    if (g && key >= 0 && key <= FUI_BACK) g->controller.key(keys[key], repeat != 0);
+}
+
+int fui_menu_open(void) { return g && (g->model.menu_open || g->model.scene != SceneMode::Live); }
+
+int fui_draw(uint64_t now) {
+    if (!g) return 0;
+    Ui& u = *g;
+    craft_view v;
+    uint64_t heard;
+    {
+        std::lock_guard<std::mutex> hold(u.lock);
+        v = u.craft;
+        heard = u.heard;
+    }
+    try {
+        state(u, v, now);
+        u.controller.tick(now);
+        u.view->update(now);
+        if (u.lvgl_at && now > u.lvgl_at) lv_tick_inc((uint32_t)((now - u.lvgl_at) / 1000));
+        u.lvgl_at = now;
+        lv_refr_now(u.screen.display);
+    } catch (const std::exception& e) {      // a missing picture, say: the video goes on
+        g_error = e.what();
+        fprintf(stderr, "fpvos_ui: %s\n", e.what());
+    }
+    const bool show = u.model.instruments && u.model.show_hud && !u.model.menu_open &&
+                      u.model.reveal.state() == VideoReveal::State::Live && fresh(v.heard_at, now);
+    // New values, or a figure going stale, or a warning blinking.
+    const bool due = show != u.had_instruments || (show && (heard != u.shown || now - u.instruments_at > 125000));
+    if (due) {
+        const HudTheme& t = hud_theme_at(u.model.theme);
+        instruments::Look l{};
+        l.frustum_w = (float)FUI_W / FUI_H;
+        l.frustum_h = 1;
+        std::copy(t.text, t.text + 3, l.text);
+        std::copy(t.accent, t.accent + 3, l.accent);
+        std::copy(t.warn, t.warn + 3, l.warn);
+        std::copy(t.crit, t.crit + 3, l.crit);
+        u.instruments.clear_frame();
+        if (show) {
+            u.map->prepare(u.instruments, v, (int64_t)now, l);
+            instruments::draw(u.instruments, v, (int64_t)now, l);
+        }
+        u.had_instruments = show;
+        u.shown = heard;
+        u.instruments_at = now;
+    }
+    const bool changed = due || u.screen.changed;
+    u.screen.changed = false;
+    if (changed) compose(u);
+    return changed;
+}
+
+const uint32_t* fui_pixels(void) { return g ? g->out.data() : nullptr; }

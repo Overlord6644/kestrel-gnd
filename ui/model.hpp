@@ -114,6 +114,8 @@ struct MenuView {
 
 class Model {
 public:
+    // Fills the canopies' rows from what the host knows (pcpilot: the craft's MAVLink); empty: the backend's.
+    std::function<void(HudData&, uint64_t)> panel_rows;
     BackendState backend;
     // What this receiver's menu offers and how its rows take a change.
     MenuCaps menu;

@@ -1,0 +1,67 @@
+/* fpvOS's screens and the flight instruments, as a picture: one source for
+ * every screen, so they always show the same. pcpilot loads it as
+ * fpvos_ui.dll and lays the picture over its video; kestrel-gnd on the VRX
+ * links it in and lays it over its video plane (wyvern/hud/hud_fpvos.cpp).
+ *
+ * Everything is called from one thread, except fui_telemetry() and
+ * fui_frame(), which may come from any. Times are microseconds of one
+ * monotonic clock, the caller's. */
+#ifndef FPVOS_UI_H
+#define FPVOS_UI_H
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+#if !defined(_WIN32)
+#define FUI                            /* linked in: kestrel-gnd on the VRX */
+#elif defined(FPVOS_UI_BUILD)
+#define FUI __declspec(dllexport)      /* fpvos_ui.dll, pcpilot's */
+#else
+#define FUI __declspec(dllimport)
+#endif
+
+typedef enum { FUI_MENU, FUI_UP, FUI_DOWN, FUI_LEFT, FUI_RIGHT, FUI_ENTER, FUI_BACK } FuiKey;
+
+/* What the program knows besides the telemetry. Unknown: 0, or as said. */
+typedef struct {
+	double mbps;
+	int fps, width, height;
+	int signal_a, signal_b;        /* percent, -1 unknown */
+	int recording;
+	const char *recording_name;    /* NULL: none */
+	double battery_v;              /* unused on a PC: 0 */
+	const char *version;
+} FuiFacts;
+
+/* A change made in the menu that the program has to carry out. What it
+ * returns is shown to the pilot; NULL: not possible. */
+typedef const char *(*FuiApply)(void *ctx, const char *id, int value);
+
+/* One MAVLink frame for wyvern-air: a question, or a change of a setting. */
+typedef void (*FuiSend)(void *ctx, const uint8_t *frame, int n);
+
+/* assets: folder of the baked pictures and fonts; settings: the file the
+ * menu's choices are kept in. 0: ready; -1: fui_error() says why. */
+FUI int fui_open(const char *assets, const char *settings, FuiApply apply,
+		 FuiSend send, void *ctx);
+FUI const char *fui_error(void);
+FUI void fui_close(void);
+
+FUI void fui_telemetry(const uint8_t *datagram, int n, uint64_t now);
+FUI void fui_frame(uint64_t now);                  /* a picture of the video was shown */
+FUI void fui_facts(const FuiFacts *facts, uint64_t now);
+FUI void fui_key(FuiKey key, int repeat);
+FUI int fui_menu_open(void);
+
+/* Draws what is due. 1: the picture changed. */
+FUI int fui_draw(uint64_t now);
+/* 1920x1080, B G R A bytes, premultiplied; valid until the next fui_draw(). */
+FUI const uint32_t *fui_pixels(void);
+#define FUI_W 1920
+#define FUI_H 1080
+
+#ifdef __cplusplus
+}
+#endif
+#endif
