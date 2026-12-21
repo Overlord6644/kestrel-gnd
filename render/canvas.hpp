@@ -128,6 +128,9 @@ public:
     }
     virtual bool layer_tiles_ready() { return true; }
     virtual bool layer_tiles_take(std::vector<uint8_t>& tiles) { (void)tiles; return false; }
+    // What is drawn now (a layer, between begin_layer and end_layer), w x h
+    // RGBA from the bottom left, premultiplied, into out. False if it cannot be.
+    virtual bool read_pixels(int w, int h, void* out) { (void)w; (void)h; (void)out; return false; }
 
     // ---- pixel space (the pages over the picture, the gallery) -----------------
     // Coloured triangles, per vertex x, y, then the premultiplied r, g, b, a

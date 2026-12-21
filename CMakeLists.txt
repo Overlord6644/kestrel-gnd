@@ -153,7 +153,8 @@ set(_hal_srcs hal/ffmpeg/vdec_ffmpeg.cpp hal/frame_length.cpp hal/plane_rules.cp
               hal/rockchip/vop2_frame_length.cpp)
 if(USE_RKMPP)
     list(APPEND _hal_srcs hal/rockchip/vdec_rk.cpp hal/rockchip/mpp_encoder.cpp
-                          hal/rockchip/rga_compositor.cpp hal/rockchip/rga_strips.cpp)
+                          hal/rockchip/rga_compositor.cpp hal/rockchip/rga_strips.cpp
+                          hal/rockchip/mpp_jpeg.cpp)
 endif()
 kestrel_module(hal FOLDERS hal DEPS base
     SOURCES ${_hal_srcs}
