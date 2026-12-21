@@ -3,6 +3,7 @@
 // the model every receiver shares (ui/): its value, its choices, its help,
 // and what a change to it does. What each tab offers (the caps) and the
 // HUD's preferences to and from what it draws are here too.
+#include "kestrel_gnd_features.h"
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
@@ -197,6 +198,9 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     kestrel_ui::HudCaps caps;
     caps.styles = kestrel_ui::canopy_arena_styles();
     caps.link_edge_warning = true;
+#if KESTREL_BOARD_SPHERELINK || KESTREL_BOARD_PC
+    caps.instruments = true;
+#endif
     // ALERTS > GROUND UNIT > Battery, Battery Type and Cells, Voltage Offset: its
     // own supply warning, its reading handed in as every receiver's is
     // (ui_update). Resources: the HUD's frames (hud/osd.cpp run()).

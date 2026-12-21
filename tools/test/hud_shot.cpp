@@ -72,6 +72,8 @@
 #include "hal/wifi_ap.hpp"
 #include "ui/sim_scenes.hpp"
 #include "ui/clock.hpp"
+#include "wyvern/telemetry/craft_feed.hpp"
+#include "wyvern/telemetry/messages.h"
 
 // The version SYSTEM shows, the same in every build: the stamp's own would
 // put a new build time on that tab each build (the library's is not linked
@@ -130,6 +132,11 @@ void write_png(const std::string& path) {
     // Over black, as the screen shows it with no picture behind: the frame is
     // premultiplied RGBA, so its colour is what it adds. cairo's RGB24 is
     // BGRx in memory on a little-endian machine.
+    // HUD_SHOT_PICTURE, a PNG of the frame's size: over that instead.
+    static cairo_surface_t* under = getenv("HUD_SHOT_PICTURE")
+        ? cairo_image_surface_create_from_png(getenv("HUD_SHOT_PICTURE")) : nullptr;
+    const uint8_t* bg = under && cairo_image_surface_get_width(under) == g_w && cairo_image_surface_get_height(under) == g_h
+        ? cairo_image_surface_get_data(under) : nullptr;
     const int stride = cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, g_w);
     std::vector<uint8_t> argb((size_t)stride * g_h);
     for (int y = 0; y < g_h; y++)
@@ -137,6 +144,10 @@ void write_png(const std::string& path) {
             const uint8_t* p = &g_pixels[((size_t)y * g_w + x) * 4];
             uint8_t* q = &argb[(size_t)y * stride + x * 4];
             q[0] = p[2]; q[1] = p[1]; q[2] = p[0]; q[3] = 255;
+            if (bg) {
+                const uint8_t* u = bg + (size_t)y * cairo_image_surface_get_stride(under) + x * 4;
+                for (int c = 0; c < 3; c++) q[c] = (uint8_t)std::min(255, q[c] + u[c] * (255 - p[3]) / 255);
+            }
         }
     cairo_surface_t* s = cairo_image_surface_create_for_data(argb.data(), CAIRO_FORMAT_RGB24, g_w, g_h, stride);
     cairo_surface_write_to_png(s, path.c_str());
@@ -626,9 +637,73 @@ int main(int argc, char** argv) {
     r.publish();
     osd.set_video_resolution(1920, 1080);
     // The FC's own screen over it (HUD > Betaflight OSD).
-    r.fc_screen({{{1, 2}, "ACRO"}, {{1, 45}, "16.4V"}, {{18, 2}, "00:42"}, {{18, 44}, "12.3A"}, {{9, 24}, "DISARMED"}});
+    if (!getenv("HUD_SHOT_FLIGHT"))
+        r.fc_screen({{{1, 2}, "ACRO"}, {{1, 45}, "16.4V"}, {{18, 2}, "00:42"}, {{18, 44}, "12.3A"}, {{9, 24}, "DISARMED"}});
     r.video(2500);
     r.shot((style + "_live").c_str());
+    // HUD_SHOT_FLIGHT: the instruments, from telemetry as the air unit sends it.
+    if (getenv("HUD_SHOT_FLIGHT")) {
+        static uint8_t seq = 0;
+        auto send = [](uint8_t comp, uint32_t id, const mav_pay& p) {
+            uint8_t f[MAV_FRAME_MAX];
+            telemetry::CraftFeed::instance().feed(f, mav_frame(f, seq++, 1, comp, id, &p));
+        };
+        struct Flight { float roll, pitch, yaw, speed, alt, climb, g; int stall, level; const char* mode; const char* warning; int boxes; };
+        auto fly = [&](const Flight& c) {
+            const float rad = 0.01745329f;
+            mav_pay p{};
+            pay_u32(&p, 0); pay_u8(&p, 2); pay_u8(&p, 0); pay_u8(&p, 129); pay_u8(&p, 4); pay_u8(&p, 3);
+            send(1, MSG_HEARTBEAT, p); p.n = 0;
+            pay_u32(&p, 0); pay_f(&p, c.roll * rad); pay_f(&p, c.pitch * rad); pay_f(&p, c.yaw * rad);
+            pay_f(&p, 0); pay_f(&p, 0); pay_f(&p, 0);
+            send(1, MSG_ATTITUDE, p); p.n = 0;
+            pay_u32(&p, 0); pay_u32(&p, 470000000); pay_u32(&p, 70000000); pay_u32(&p, 0);
+            pay_u32(&p, (uint32_t)(int32_t)(c.alt * 1000)); pay_u32(&p, 0); pay_u32(&p, 0);
+            send(1, MSG_GLOBAL_POSITION_INT, p); p.n = 0;
+            pay_u32(&p, 470030000); pay_u32(&p, 70030000);
+            for (int i = 0; i < 11; i++) pay_u32(&p, 0);
+            send(1, MSG_HOME_POSITION, p); p.n = 0;
+            pay_f(&p, 0); pay_f(&p, c.speed / 3.6f); pay_f(&p, 0); pay_f(&p, c.climb); pay_u16(&p, 0); pay_u16(&p, 40);
+            send(1, MSG_VFR_HUD, p); p.n = 0;
+            pay_u32(&p, 640); pay_u32(&p, 0); pay_u16(&p, 0x7fff);
+            for (int i = 0; i < 10; i++) pay_u16(&p, i < 6 ? 3820 : 0xffff);
+            pay_u16(&p, 1830); pay_u32(&p, 0);
+            send(1, MSG_BATTERY_STATUS, p); p.n = 0;
+            pay_u32(&p, 0); pay_u32(&p, 0); pay_u32(&p, 0); pay_u16(&p, 0); pay_u16(&p, 22920); pay_u16(&p, 1830);
+            for (int i = 0; i < 6; i++) pay_u16(&p, 0);
+            pay_u8(&p, 62);
+            send(1, MSG_SYS_STATUS, p); p.n = 0;
+            for (int i = 0; i < 7; i++) pay_u32(&p, 0);
+            pay_u8(&p, 3); pay_u8(&p, 17);
+            send(1, MSG_GPS_RAW_INT, p); p.n = 0;
+            pay_u32(&p, 21000); pay_u16(&p, (uint16_t)(int16_t)(c.g * 100)); pay_u8(&p, 3); pay_u8(&p, (uint8_t)c.stall);
+            pay_text(&p, c.mode, 16); pay_text(&p, c.warning, 60);
+            send(191, MSG_WYVERN_CRAFT, p); p.n = 0;
+            pay_u16(&p, 0); pay_u16(&p, 10); pay_u8(&p, (uint8_t)c.level); pay_u8(&p, 60); pay_u8(&p, 66); pay_u8(&p, 9);
+            send(192, MSG_WYVERN_LINK, p); p.n = 0;
+            static const uint16_t at[3][4] = {{20000, 38000, 26000, 45000}, {41000, 30000, 43000, 38000}, {50000, 41000, 51000, 43000}};
+            pay_u32(&p, seq); pay_u16(&p, 10); pay_u16(&p, 0);
+            for (int k = 0; k < 4; k++) for (int i = 0; i < 20; i++) pay_u16(&p, i < 3 ? at[i][k] : 0);
+            pay_u8(&p, (uint8_t)c.boxes); pay_u8(&p, 0);
+            for (int i = 0; i < 20; i++) pay_u8(&p, (uint8_t)(85 - 20 * (i % 3)));
+            for (int i = 0; i < 20; i++) pay_u8(&p, i == 1 ? 0 : 3);
+            send(191, MSG_WYVERN_BOXES, p);
+        };
+        auto flight = [&](const char* name, const Flight& c) {
+            for (int i = 0; i < 40; i++) { fly(c); r.video(50); }
+            fly(c);
+            g_want = true; osd.test_frame(); g_want = false;
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%02d_%s.png", r.out.c_str(), r.shots++, name);
+            write_png(path);
+            printf("%s\n", name);
+        };
+        flight("flight_level", {0, 2, 12, 64, 38, 0.1f, 1.0f, 0, 0, "ANGLE", "", 3});
+        flight("flight_turn", {-38, -14, 285, 112, 86, -4.6f, 3.2f, 0, 1, "ACRO", "", 0});
+        flight("flight_stall", {12, 28, 358, 31, 142, 2.4f, 0.4f, 2, 0, "FBWA", "LOW BATTERY", 0});
+        stop = true;
+        return 0;
+    }
     auto weak_link = [&] {
         // A weaker link: MCS 5 on 10 MHz, half the range left - the amber
         // edge and the VIDEO track's colour.

@@ -24,6 +24,7 @@ inline constexpr Setting<int> volt_mode{"volt_mode", 0};     // 0 per cell, 1 th
 inline constexpr Setting<int> hud_reactivity{"hud_reactivity", 2};
 inline constexpr Setting<bool> hud_debug{"hud_debug", false};
 inline constexpr Setting<bool> link_edge_warning{"link_edge_warning", true};
+inline constexpr Setting<bool> instruments{"instruments", true};
 // The clock: when it shows (clock_show, -1: not chosen yet) and in which
 // format (clock_mode); older still, show_clock.
 inline constexpr Setting<int> clock_show{"clock_show", -1};
