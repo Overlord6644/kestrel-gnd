@@ -46,6 +46,7 @@
 #include "ui/video_reveal.hpp"
 #include "ui/receiver_controls.hpp"
 #include "ui/controller.hpp"
+#include "wyvern/hud/hud_fpvos.hpp"
 #include "ui/format_card_flow.hpp"
 #include "ui/usb_storage_flow.hpp"
 
@@ -209,6 +210,8 @@ class OSD : public display::VideoListener {
         using VideoState = kestrel_ui::VideoReveal::State;
         kestrel_ui::VideoReveal reveal_;
         std::atomic<uint64_t> last_fpv_frame_us_{0};   // last frame notify timestamp (the renderer)
+        // fpvOS's screens in place of this HUD (KESTREL_FPVOS): pcpilot's own
+        std::unique_ptr<FpvosLayer> fpvos_;
         uint64_t   last_bg_signal_us_    = 0;   // throttles idle bg-video redraws
         // DISPLAY > No Signal (base::NoSignal). IDLE SCREEN: the picture gone
         // for kNoSignalIdleAfterUs takes the HUD back to the idle screen
@@ -1040,6 +1043,7 @@ class OSD : public display::VideoListener {
         void draw_analog_canopy(const CanopyIn& in);   // ANALOG, HUD Style CANOPY: panels at the bottom; hud_canopy.cpp
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
         void draw_instruments(Frame& f);         // hud_instruments.cpp: from the craft's telemetry
+        void render_fpvos(Frame& f);             // hud_fpvos.cpp: fpvOS's picture in place of all that
         void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_menu(Frame& f);                // hud_menu.cpp
         // Video link warning level for this frame: 0 fine, 1 amber, 2 red.

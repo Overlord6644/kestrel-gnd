@@ -1,0 +1,68 @@
+#pragma once
+// fpvOS on the VRX: the very screens pcpilot shows (wyvern/fpvos/fpvos_ui.h), drawn
+// on a thread of their own to a 1920x1080 picture that the HUD's loop lays
+// over the video plane in place of its own HUD and menu. One source, so the
+// VRX and pcpilot always show the same.
+//
+// On when KESTREL_FPVOS names the folder of fpvOS's pictures and fonts (the
+// one pcpilot has as assets/fpvos). The menu's choices are kept in
+// KESTREL_FPVOS_CONF, else beside that folder as fpvos.conf.
+#include "render/canvas.hpp"
+#include "ui/model.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+class FpvosLayer {
+public:
+    // What the program knows besides the telemetry (fpvos_ui.h's FuiFacts).
+    struct Facts {
+        double mbps = 0;
+        int fps = 0, width = 0, height = 0;
+        bool recording = false;
+        std::string recording_name;
+    };
+
+    // nullptr when it is not asked for, or cannot start (said on stderr).
+    // changed(): called from its thread when a new picture is ready.
+    static std::unique_ptr<FpvosLayer> start(std::function<void()> changed);
+    ~FpvosLayer();
+    FpvosLayer(const FpvosLayer&) = delete;
+    FpvosLayer& operator=(const FpvosLayer&) = delete;
+
+    // From any thread.
+    void key(kestrel_ui::Key k, bool repeat);
+    void video_frame(uint64_t now_us);
+    void facts(const Facts& f);
+    bool menu_open() const { return menu_open_.load(std::memory_order_relaxed); }
+
+    // On the thread that draws, inside a frame: the newest picture over the
+    // whole screen. mvp and the half extents as the HUD's centre frame has them.
+    void draw(render::Canvas& canvas, const float* mvp, float frustum_w, float frustum_h);
+
+private:
+    FpvosLayer() = default;
+    void run();
+
+    std::function<void()> changed_;
+    std::thread thread_;
+    std::atomic<bool> stop_{false}, menu_open_{false};
+    std::mutex lock_;
+    std::condition_variable opened_;
+    std::atomic<int> open_result_{1};           // 1: not yet; 0 ready; -1 failed
+    std::string assets_, conf_;
+    std::vector<std::pair<kestrel_ui::Key, bool>> keys_;
+    Facts facts_;
+    bool facts_new_ = false;
+    std::vector<uint32_t> picture_;             // the newest, for the drawing thread
+    bool fresh_ = false;
+    render::ImageId image_ = 0;
+    int udp_ = -1;                              // to wyvern-gnd: frames for the camera
+};

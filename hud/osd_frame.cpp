@@ -17,6 +17,13 @@ void OSD::render_frame() {
     if (!frame_begin(f)) return;   // the gallery took the frame
     frame_take(f);
     frame_video(f);
+    if (fpvos_) {                  // fpvOS's screens, pcpilot's: nothing of this HUD
+        render_fpvos(f);
+        draw_prompt(f.screen_w, f.screen_h);
+        if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);
+        present_frame();
+        return;
+    }
     draw_backdrop(f);
     draw_idle_title(f);
     draw_shade(f);

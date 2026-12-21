@@ -120,6 +120,9 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     if (saved_scale >= 60 && saved_scale < 100) {
         dev->set_picture_scale(saved_scale);
     }
+
+    // fpvOS's screens in place of this HUD, when asked (wyvern/hud/hud_fpvos.hpp)
+    fpvos_ = FpvosLayer::start([this] { signal_render(); });
 }
 
 void OSD::on_flip() {
@@ -130,6 +133,7 @@ void OSD::on_flip() {
 }
 
 OSD::~OSD() {
+    fpvos_.reset();           // its thread wakes this loop: gone first
     motion::Tricks::get().watch(nullptr);
     if (parts_.analog) parts_.analog->watch(nullptr);
     dev->set_flip_hook(nullptr, nullptr);

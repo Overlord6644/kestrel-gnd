@@ -41,6 +41,11 @@ void OSD::handle_key(int key) {
 }
 
 void OSD::handle_key(kestrel_ui::Key k) {
+    // fpvOS's screens: its keys, all but REC and quit, which stay this program's
+    if (fpvos_ && k != kestrel_ui::Key::Record && k != kestrel_ui::Key::Quit) {
+        fpvos_->key(k, false);
+        return;
+    }
     const int key = code_of(k);
     if (!key) return;
     // Flags set under the mutex; acted on AFTER unlock to avoid deadlock.

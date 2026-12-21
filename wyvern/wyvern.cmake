@@ -14,13 +14,34 @@ set(_w "${CMAKE_CURRENT_SOURCE_DIR}")
 kestrel_module(telemetry FOLDERS wyvern/telemetry DEPS system
     SOURCES wyvern/telemetry/craft_feed.cpp wyvern/telemetry/craft_view.c wyvern/telemetry/mavlink.c)
 
+# fpvOS's screens as a picture (fpvos/fpvos_ui.h, hud/hud_fpvos.cpp): the LVGL
+# frontend drawn in software over the video, with KESTREL_FPVOS set; the same
+# sources as pcpilot's fpvos_ui.dll (fpvos/sources.cmake).
+set(KESTREL_LVGL_SOURCE_DIR "" CACHE PATH "LVGL 9.2 sources (pcpilot's pc/lvgl), else fetched")
+set(LV_CONF_PATH "${_w}/ui_lvgl/lv_conf.h" CACHE STRING "" FORCE)
+foreach(o EXAMPLES DEMOS THORVG_INTERNAL)
+    set(LV_CONF_BUILD_DISABLE_${o} ON CACHE BOOL "" FORCE)
+endforeach()
+if(KESTREL_LVGL_SOURCE_DIR)
+    add_subdirectory("${KESTREL_LVGL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lvgl" EXCLUDE_FROM_ALL)
+else()
+    include(FetchContent)
+    FetchContent_Declare(lvgl GIT_REPOSITORY https://github.com/lvgl/lvgl.git
+        GIT_TAG 7f07a129e8d77f4984fff8e623fd5be18ff42e74)
+    FetchContent_MakeAvailable(lvgl)
+endif()
+target_sources(lvgl PRIVATE "${_w}/ui_lvgl/argb_blend.c")
+# ui_lvgl's files include each other by name: for lvgl's own (lv_conf.h) and for its users
+target_include_directories(lvgl PUBLIC "${_w}/ui_lvgl")
+include(wyvern/fpvos/sources.cmake)
 # The ring map reads MBTiles packs.
 pkg_check_modules(SQLITE REQUIRED sqlite3)
 
 set(WYVERN_MSP_DEPS telemetry)
-set(WYVERN_HUD_FOLDERS wyvern/hud wyvern/instruments)
-set(WYVERN_HUD_DEPS telemetry)
+set(WYVERN_HUD_FOLDERS wyvern/hud wyvern/instruments wyvern/fpvos)
+set(WYVERN_HUD_DEPS ui_lvgl telemetry)
 set(WYVERN_HUD_SOURCES
     wyvern/instruments/instruments.cpp wyvern/instruments/ring_map.cpp
-    wyvern/hud/hud_instruments.cpp)
-set(WYVERN_HUD_LIBS ${SQLITE_LIBRARIES})
+    wyvern/hud/hud_instruments.cpp wyvern/hud/hud_fpvos.cpp
+    ${FPVOS_UI_SOURCES} ${FPVOS_UI_RECORDING_SOURCES})
+set(WYVERN_HUD_LIBS ${SQLITE_LIBRARIES} lvgl)
