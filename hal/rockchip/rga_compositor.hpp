@@ -47,6 +47,7 @@ public:
 
 private:
     int w_ = 0, h_ = 0;
+    int enc_rows() const { return (h_ + 15) & ~15; }   // the encoder's ver_stride
     std::vector<uint32_t> enc_;                     // rga handles of the encoder inputs
     std::map<int, uint32_t> osd_;                   // OSD dma-buf fd -> handle
     std::map<std::pair<uint32_t, int>, uint32_t> dec_;   // (decoder epoch, fd) -> handle
