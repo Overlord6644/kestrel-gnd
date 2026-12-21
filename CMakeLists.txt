@@ -177,11 +177,14 @@ kestrel_module(render FOLDERS render DEPS base
 kestrel_module(radio FOLDERS radio DEPS hal region system
     SOURCES radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio/ar8030_link_bind.cpp radio/ar8030_link_air.cpp
             radio/ar8030_link_rf.cpp radio/ar8030_link_stats.cpp radio/ar8030_link_video.cpp radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp
-            radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
+            radio/rtp_depay.cpp radio/rtp_link.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
-kestrel_module(msp FOLDERS msp DEPS motion
+# Wyvern's parts (wyvern/: the Sphere Link's telemetry, instruments, fpvOS
+# library and webcam), and the WYVERN_* lists they add to the parts below.
+include(wyvern/wyvern.cmake)
+kestrel_module(msp FOLDERS msp DEPS motion ${WYVERN_MSP_DEPS}
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
 kestrel_module(display FOLDERS display DEPS hal
@@ -230,13 +233,14 @@ target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 # What every receiver's screen menus say alike (Refresh Sync, Calibrate
 # Screen), made from what its display reports: headers only.
 kestrel_module(screen FOLDERS screen DEPS display ui)
-kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platform dvr region system
+kestrel_module(hud FOLDERS hud icons ${WYVERN_HUD_FOLDERS} DEPS ui screen bsp render msp display platform dvr region system ${WYVERN_HUD_DEPS}
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp
-    LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
+            ${WYVERN_HUD_SOURCES}
+    LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES} ${WYVERN_HUD_LIBS})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines
 # Every receiver's web server: the DVR recordings over HTTP, for the fpvOS
@@ -249,7 +253,7 @@ kestrel_module(web FOLDERS web DEPS hud httpd
     SOURCES web/webstream.cpp)
 # app/ holds both mains: main.cpp on the VRX Pro's engine (through web),
 # ascent_main.cpp on the AR9311s' LVGL one.
-kestrel_module(app FOLDERS app DEPS web radio ui_lvgl analog)
+kestrel_module(app FOLDERS app DEPS web radio ui_lvgl analog ${WYVERN_APP_DEPS})
 kestrel_module(splash FOLDERS splash DEPS display)
 
 # kestrel-gnd: main and the wiring, on every part.
@@ -341,6 +345,7 @@ if(KESTREL_TESTS)
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
     # Both boxes' facts, whichever this build is for.
+    kestrel_test(rtp_depay_test base SOURCES radio/rtp_depay.cpp)
     kestrel_test(bsp_test base SOURCES bsp/board.cpp bsp/vrx_pro.cpp bsp/pc.cpp)
     # Every box's supply and beeper, and the reader and beeper they share.
     kestrel_test(board_feedback_test base SOURCES bsp/vrx_pro.cpp bsp/pc.cpp bsp/ascent.cpp bsp/p1_goggle.cpp
@@ -386,6 +391,7 @@ if(KESTREL_TESTS)
     # The strip joiner with RGA and the DRM device stubbed (see the source).
     kestrel_test(strip_joiner_test SOURCES hal/rockchip/rga_strips.cpp)
     kestrel_test(writeback_ring_test)     # display/writeback.hpp: the buffer ring, header only
+    include(wyvern/tests.cmake)           # Wyvern's own (wyvern/tests/)
     target_compile_definitions(strip_joiner_test PRIVATE USE_RGA)
     target_include_directories(strip_joiner_test PRIVATE ${DRM_INCLUDE_DIRS})
     # base/sd_log.cpp first: the order in which the old exit crash showed

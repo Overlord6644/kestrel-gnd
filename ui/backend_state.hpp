@@ -217,6 +217,8 @@ struct BackendState : ReceiverState {
     // (ui/frame_rate.hpp; empty: hidden) and the rest (ui/resources.hpp).
     std::string frame_rate;
     Resources resources;
+    // The link as judged outside (0 good, 1 amber, 2 red), -1: judged here.
+    int link_level=-1;
     // This receiver's WiFi AP up (none on the Ascent image yet).
     bool wifi_ap=false;
     ChannelState channels;

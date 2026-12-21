@@ -4,6 +4,7 @@
 #include <string>
 
 #include "base/settings.hpp"
+#include "kestrel_gnd_features.h"
 
 namespace display::setting {
 
@@ -72,8 +73,10 @@ inline MadeSetting<float> camera_period(int lines, int fps) {
 // picture less than the slack from one waits for the next; off, a commit
 // at once (the deadline commit is what Refresh Sync times).
 inline constexpr Setting<int> deadline_commit{"deadline_commit", 1};
-inline constexpr Setting<float> commit_margin_ms{"commit_margin_ms", 1.2f};
-inline constexpr Setting<float> commit_min_slack_ms{"commit_min_slack_ms", 0.6f};
+// OpenIPC's 6.1 kernel on the Sphere Link needs more: at 1080p60 1.2 ms put
+// 51 pictures a second on the screen, 2 ms 55, 3 ms 57, 4.5 ms 56.
+inline constexpr Setting<float> commit_margin_ms{"commit_margin_ms", KESTREL_BOARD_SPHERELINK ? 3.0f : 1.2f};
+inline constexpr Setting<float> commit_min_slack_ms{"commit_min_slack_ms", KESTREL_BOARD_SPHERELINK ? 2.5f : 0.6f};
 // Under VRR, pictures in halves (two commits each).
 inline constexpr Setting<int> vrr_halves{"vrr_halves", 1};
 // The low-latency switches (app/main.cpp): a picture up before it is all

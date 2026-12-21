@@ -33,7 +33,8 @@ public:
     HudData hud_data(uint64_t now,bool recording_snapshot=false) const;
     // The fast readings' hold (canopy::FigureHold); 0 none - for the flight replay's comparison.
     void set_figure_hold_us(uint64_t us) { figure_hold_.set_hold_us(us); }
-    int link_warning() const { return warning_.level(); }
+    // Where something else judges the link (the craft's telemetry), its word.
+    int link_warning() const { return model_.backend.link_level >= 0 ? model_.backend.link_level : warning_.level(); }
     std::string recording_text(uint64_t now) const;
     // REC's running time ("0:12"), "" while not recording or with ALERTS >
     // Recording's SCREEN off.
