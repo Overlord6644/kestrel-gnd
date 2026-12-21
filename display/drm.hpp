@@ -12,6 +12,7 @@
 
 #include "display/display.hpp"
 #include "display/screen_tap.hpp"
+#include "display/writeback.hpp"
 #include "hal/vdec.hpp"
 #include "base/settings.hpp"
 #include "base/slice_times.hpp"
@@ -234,6 +235,9 @@ public:
     // What the screen showed, for the screen recorder (screen_tap.hpp).
     ScreenTap tap_;
     ScreenTap& tap() override { return tap_; }
+    // The screen as the VOP writes it back (the USB webcam's picture).
+    display::Writeback wb_;
+    display::Writeback* writeback() override { return wb_.available() ? &wb_ : nullptr; }
     // The decoded picture the next page_flip carries - the renderer says so
     // just before it.
     void set_flip_picture(std::shared_ptr<DecodedUnit> du) { flip_picture_ = std::move(du); }

@@ -185,7 +185,7 @@ kestrel_module(msp FOLDERS msp DEPS motion
     LIBS ${CAIRO_LIBRARIES})
 kestrel_module(display FOLDERS display DEPS hal
     SOURCES display/kms/drm.c display/screen_id.c display/screen_tap.cpp display/renderer.cpp
-            display/display_lock.cpp display/drm.cpp
+            display/display_lock.cpp display/drm.cpp display/writeback.cpp
     LIBS ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 # The analog receiver: AnalogAscention's engine (third_party/analogascention,
 # its demodulator built as its own Makefile builds it) on the radio's client.
@@ -393,6 +393,7 @@ if(KESTREL_TESTS)
     kestrel_test(sky_modes_test radio)   # the modes an air unit lists (its info's modes=)
     # The strip joiner with RGA and the DRM device stubbed (see the source).
     kestrel_test(strip_joiner_test SOURCES hal/rockchip/rga_strips.cpp)
+    kestrel_test(writeback_ring_test)     # display/writeback.hpp: the buffer ring, header only
     target_compile_definitions(strip_joiner_test PRIVATE USE_RGA)
     target_include_directories(strip_joiner_test PRIVATE ${DRM_INCLUDE_DIRS})
     # base/sd_log.cpp first: the order in which the old exit crash showed
