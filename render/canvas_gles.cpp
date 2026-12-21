@@ -1254,3 +1254,10 @@ void CanvasGles::fade_rule(float x0, float y0, float x1, float y1, float thick,
 
 
 }  // namespace render
+
+// What is drawn now, read back (the USB webcam's picture: hud/hud_webcam.cpp).
+bool render::CanvasGles::read_pixels(int w, int h, void* out) {
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    return glGetError() == GL_NO_ERROR;
+}

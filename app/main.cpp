@@ -33,6 +33,8 @@
 #include "render/gl_context.hpp"   // g_disable_gl
 #include "web/settings.hpp"
 #include "web/webstream.hpp"
+#include "screencam/screen_cam.hpp"
+#include "uvc/uvc_out.hpp"
 
 // The settings file: loaded first thing in main(), and handed to each part
 // that keeps settings.
@@ -234,6 +236,12 @@ int main(int argc, char **argv)
     wifi_ap_set_page_port(g_settings.get(web::setting::web_port));
     if (g_settings.get(web::setting::web_stream))
         WebStream::instance().start(g_settings.get(web::setting::web_port));
+    // The screen as a USB webcam, when the gadget has the function: its
+    // pictures the display's own copy of the screen, JPEG on the VEPU, where
+    // the box has both (else the HUD's GPU draws them).
+    UvcOut::instance().start();
+    if (dev && dev->has_output())
+        screencam::ScreenCam::instance().start(dev, platform::make_jpeg_encoder());
 
 
     if (osd) {
@@ -298,6 +306,8 @@ int main(int argc, char **argv)
 	////////////////////////////////////////////// MPI CLEANUP
 	bb_watchdog_stop();   // a deliberate exit is not a wedge
 	printf("Shutting down threads...\n");
+	screencam::ScreenCam::instance().stop();   // before the display: its writeback buffers
+	UvcOut::instance().stop();
 	DvrRecorder::instance().shutdown();
 	WebStream::instance().stop();
 	if (renderer) {

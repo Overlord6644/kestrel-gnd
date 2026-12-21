@@ -41,6 +41,7 @@ public:
     void video_quad(ImageId video, const float* v, const float* mvp, float warp_t) override;
     void image_warp_quad(ImageId image, const float* v, const float* mvp, float warp_t) override;
     bool snapshot(ImageId& image, int w, int h) override;
+    bool read_pixels(int w, int h, void* out) override;
     bool begin_layer(ImageId& image, int w, int h) override;
     void end_layer(int w, int h) override;
     void copy_quad(ImageId image, const float* v, const float* mvp, float alpha) override;

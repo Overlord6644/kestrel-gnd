@@ -18,6 +18,7 @@
 #include "display/display.hpp"
 #include "display/hud_layer.hpp"
 #include "display/video_listener.hpp"
+#include "hal/jpeg_encoder.hpp"
 #include "hal/screen_out.hpp"
 #include "hal/strip_joiner.hpp"
 #include "hal/vdec.hpp"
@@ -97,5 +98,8 @@ std::unique_ptr<hal::StripJoiner> make_strip_joiner(std::shared_ptr<hal::FrameSi
 bool screen_compositor_available();
 std::unique_ptr<hal::ScreenEncoder> make_screen_encoder();
 std::unique_ptr<hal::ScreenCompositor> make_screen_compositor();
+// JPEG from an NV12 DMA-BUF (the USB webcam's, screencam/): null where the
+// box has no hardware for it.
+std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder();
 
 }  // namespace platform
