@@ -1,9 +1,18 @@
 #include "hud_buffer.hpp"
 #include <cerrno>
 #include <cstdlib>
+#include <stdexcept>
+#ifdef _WIN32   // never shared with another process there
+namespace kestrel_ui {
+HudBuffer::HudBuffer(const hud_ipc::Layout& layout, int) : layout_(layout) {
+    layout_.validate(); size_ = layout_.bytes() * 2;
+    mapping_ = static_cast<uint8_t*>(std::calloc(size_, 1));
+    if (!mapping_) throw std::runtime_error("Cannot allocate HUD buffer");
+}
+HudBuffer::~HudBuffer() { std::free(mapping_); }
+#else
 #include <fcntl.h>
 #include <linux/memfd.h>
-#include <stdexcept>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -33,6 +42,7 @@ HudBuffer::HudBuffer(const hud_ipc::Layout& layout, int supplied_fd) : layout_(l
     } catch (...) { if (fd_ >= 0) close(fd_); fd_ = -1; throw; }
 }
 HudBuffer::~HudBuffer() { if (mapping_) munmap(mapping_, size_); if (fd_ >= 0) close(fd_); }
+#endif
 uint8_t* HudBuffer::region(uint32_t slot, size_t index) const {
     if (slot > 1 || index >= layout_.regions.size()) throw std::out_of_range("HUD slot/region");
     return mapping_ + slot * layout_.bytes() + layout_.offset(index);

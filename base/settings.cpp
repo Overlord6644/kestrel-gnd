@@ -12,6 +12,9 @@
 #include <sched.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 std::string Settings::trim(const std::string& str) {
     size_t first = str.find_first_not_of(" \t\r\n");
@@ -132,6 +135,19 @@ void Settings::write_snapshot() {
 // a kill or a full disk mid-write leaves the old file whole, never an empty
 // or a partial one. A link is followed first (the file may be a link into a
 // writable partition), so the link stays and its target is what is replaced.
+#ifdef _WIN32
+bool Settings::write_file(const std::string& filename, const std::string& text, std::string& err) {
+    const std::string tmp = filename + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << text;
+        if (!out.flush()) { err = "write " + tmp; return false; }
+    }
+    if (MoveFileExA(tmp.c_str(), filename.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    err = "rename " + tmp;
+    return false;
+}
+#else
 bool Settings::write_file(const std::string& filename, const std::string& text, std::string& err) {
     std::string target = filename;
     if (char* real = realpath(filename.c_str(), nullptr)) {
@@ -185,6 +201,7 @@ bool Settings::write_file(const std::string& filename, const std::string& text, 
     }
     return true;
 }
+#endif
 
 void Settings::flush() {
     write_snapshot();

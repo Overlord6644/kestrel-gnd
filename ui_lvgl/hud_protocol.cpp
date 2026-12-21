@@ -6,7 +6,9 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#ifndef _WIN32   // send, receive: only to a HUD in a process of its own
 #include <sys/socket.h>
+#endif
 #include <unistd.h>
 
 namespace kestrel_ui::hud_ipc {
@@ -340,6 +342,7 @@ Frame decode_frame(const std::vector<uint8_t>& bytes) {
         for (auto& d : f.damage) { d.x = uint32_t(r.u(4)); d.y = uint32_t(r.u(4)); d.width = uint32_t(r.u(4)); d.height = uint32_t(r.u(4)); }
     r.end(); if (f.slot > 1) throw std::runtime_error("Invalid HUD frame slot"); return f;
 }
+#ifndef _WIN32
 bool send(int socket, Type type, uint64_t sequence, const std::vector<uint8_t>& payload, int fd) {
     Writer w; w.u(magic, 4); w.u(5, 2); w.u(uint16_t(type), 2); w.u(sequence, 8);
     w.out.insert(w.out.end(), payload.begin(), payload.end());
@@ -381,4 +384,5 @@ bool receive(int socket, Packet& packet) {
     packet.type = Type(type); packet.sequence = r.u(8);
     packet.payload.erase(packet.payload.begin(), packet.payload.begin() + r.at); return true;
 }
+#endif
 } // namespace kestrel_ui::hud_ipc

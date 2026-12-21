@@ -86,7 +86,12 @@ if(AR8030_LIB)
     set(_ar8030_libs ${AR8030_LIB} dl)
 else()
     message(WARNING "libar8030_client.so not found - --link=ar8030 will not work")
-    set(_ar8030_libs "")
+    # A stand-in with no chip (radio/bb_none.cpp), for a box whose radio is
+    # the system's: a library of its own, outside the layers (tools/check_layers.cmake)
+    # as the real one is.
+    add_library(ar8030_none STATIC radio/bb_none.cpp)
+    target_include_directories(ar8030_none PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(_ar8030_libs ar8030_none)
 endif()
 
 # Rockchip RGA (librga.so.2 from the goggle's stock firmware, installed by

@@ -7,6 +7,9 @@
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#ifndef O_CLOEXEC   // Windows (fpvos_ui.dll): no /proc there, the reads just fail
+#define O_CLOEXEC 0
+#endif
 
 #include "ui/clock.hpp"
 
