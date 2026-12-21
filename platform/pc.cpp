@@ -45,4 +45,6 @@ std::unique_ptr<hal::ScreenCompositor> make_screen_compositor() {
     return std::unique_ptr<hal::ScreenCompositor>(new hal::NoScreenCompositor());
 }
 
+std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder() { return nullptr; }
+
 }  // namespace platform
