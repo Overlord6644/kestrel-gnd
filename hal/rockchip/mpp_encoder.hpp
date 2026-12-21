@@ -38,6 +38,9 @@ class MppH264Encoder : public hal::ScreenEncoder {
         const std::vector<uint8_t>& header() const override { return header_; }
 
         int width()  const override { return w_; }
+        // Rows from the Y plane to the CbCr one in an input buffer: the height
+        // rounded up to 16 (the encoder reads whole 16-row blocks).
+        int ver_stride() const { return (h_ + 15) & ~15; }
         int height() const override { return h_; }
 
         // The input buffers as DMA-BUFs: RGA composites the screen straight
