@@ -1009,7 +1009,9 @@ int modeset_perform_modeset(int fd, struct modeset_output *out, drmModeAtomicReq
 	 * on failure, retry with the very same flags - two extra ioctls of full
 	 * atomic validation on every HUD frame for no change in outcome. */
 	flags = DRM_MODE_ATOMIC_ALLOW_MODESET;
+	if (out->commit_hook) out->commit_hook(req, -1, out->commit_hook_ctx);
 	ret = drmModeAtomicCommit(fd, req, flags, NULL);
+	if (out->commit_hook) out->commit_hook(req, ret == 0, out->commit_hook_ctx);
     
     if (ret < 0) {
         static time_t last_error_time = 0;
