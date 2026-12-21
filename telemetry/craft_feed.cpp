@@ -44,13 +44,25 @@ void CraftFeed::stop() {
     fd_ = -1;
 }
 
+void CraftFeed::tap(std::function<void(const uint8_t*, int)> t) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    tap_ = std::move(t);
+}
+
 void CraftFeed::run() {
     uint8_t b[2048];
     while (!stop_) {
         pollfd p{fd_, POLLIN, 0};
         if (poll(&p, 1, 200) <= 0) continue;
         const ssize_t n = recv(fd_, b, sizeof(b), MSG_DONTWAIT);
-        if (n > 0) feed(b, (int)n);
+        if (n <= 0) continue;
+        feed(b, (int)n);
+        std::function<void(const uint8_t*, int)> t;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            t = tap_;
+        }
+        if (t) t(b, (int)n);
     }
 }
 

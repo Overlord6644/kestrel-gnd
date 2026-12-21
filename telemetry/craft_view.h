@@ -28,13 +28,15 @@ struct craft_view {
 	int64_t gps_at;         int fix, sats;
 	int64_t position_at;    int32_t lat, lon;              /* deg * 1e7 */
 	int64_t home_at;        int32_t home_lat, home_lon;    /* kept once heard */
-	int64_t battery_at;     float volts, amps; int mah, left, cells;   /* left %: -1 unknown */
+	int64_t battery_at;     float volts, amps; int mah, left, cells;   /* amps: NAN unknown; left %: -1 unknown */
 	int64_t rc_at;          int rc_count, rc_signal; uint16_t rc[18];  /* signal %: -1 unknown */
 	int64_t craft_at;       int rpm, severity, stall; float g;         /* g: NAN unknown */
+	                        int motor_rpm[8], motors;                  /* each motor's rpm, FC order; 0 motors: none known */
 	char mode[17], warning[61];
 	int64_t text_at;        int text_severity; char text[51];
 
 	int64_t air_at;         int kbps, mcs, width, range_left, temperature, reduced, night;
+	                        int signal_air, signal_ground, channel, cpu;     /* %, 255: unknown; channel 0: unknown */
 	float power;                                            /* dBm, NAN unknown */
 	int64_t link_at;        int loss, gap, level, signal_a, signal_b;  /* level 255: no video */
 

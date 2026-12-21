@@ -51,6 +51,7 @@ pkg_check_modules(FFMPEG REQUIRED libavcodec libavformat libavutil libswscale)
 pkg_check_modules(GFX REQUIRED gbm egl glesv2)
 pkg_check_modules(DRM REQUIRED libdrm)
 pkg_check_modules(CAIRO REQUIRED cairo)
+pkg_check_modules(SQLITE REQUIRED sqlite3)
 set(_pkgs FFMPEG GFX DRM CAIRO)
 set(_va_libs "")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "i.86|x86_64|amd64")
@@ -149,7 +150,8 @@ set(_hal_srcs hal/ffmpeg/vdec_ffmpeg.cpp hal/frame_length.cpp hal/plane_rules.cp
               hal/rockchip/vop2_frame_length.cpp)
 if(USE_RKMPP)
     list(APPEND _hal_srcs hal/rockchip/vdec_rk.cpp hal/rockchip/mpp_encoder.cpp
-                          hal/rockchip/rga_compositor.cpp hal/rockchip/rga_strips.cpp)
+                          hal/rockchip/rga_compositor.cpp hal/rockchip/rga_strips.cpp
+                          hal/rockchip/mpp_jpeg.cpp)
 endif()
 kestrel_module(hal FOLDERS hal DEPS base
     SOURCES ${_hal_srcs}
@@ -184,7 +186,7 @@ kestrel_module(msp FOLDERS msp DEPS motion telemetry
     LIBS ${CAIRO_LIBRARIES})
 kestrel_module(display FOLDERS display DEPS hal
     SOURCES display/kms/drm.c display/screen_id.c display/screen_tap.cpp display/renderer.cpp
-            display/display_lock.cpp display/drm.cpp
+            display/display_lock.cpp display/drm.cpp display/writeback.cpp
     LIBS ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 # The box's backends, each picked here: a file per box (KESTREL_BOARD), and
 # what the boxes with KMS and GLES share.
@@ -208,19 +210,49 @@ target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 # What every receiver's screen menus say alike (Refresh Sync, Calibrate
 # Screen), made from what its display reports: headers only.
 kestrel_module(screen FOLDERS screen DEPS display ui)
-kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platform dvr region system
+# fpvOS's screens, pcpilot's own (fpvos/, hud/hud_fpvos.cpp): the LVGL frontend
+# drawn in software to a picture over the video, with KESTREL_FPVOS set.
+set(KESTREL_LVGL_SOURCE_DIR "" CACHE PATH "LVGL 9.2 sources (pcpilot's pc/lvgl), else fetched")
+set(LV_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/ui_lvgl/lv_conf.h" CACHE STRING "" FORCE)
+foreach(o EXAMPLES DEMOS THORVG_INTERNAL)
+    set(LV_CONF_BUILD_DISABLE_${o} ON CACHE BOOL "" FORCE)
+endforeach()
+if(KESTREL_LVGL_SOURCE_DIR)
+    add_subdirectory("${KESTREL_LVGL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lvgl" EXCLUDE_FROM_ALL)
+else()
+    include(FetchContent)
+    FetchContent_Declare(lvgl GIT_REPOSITORY https://github.com/lvgl/lvgl.git
+        GIT_TAG 7f07a129e8d77f4984fff8e623fd5be18ff42e74)
+    FetchContent_MakeAvailable(lvgl)
+endif()
+target_sources(lvgl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui_lvgl/argb_blend.c")
+target_include_directories(lvgl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui_lvgl")
+set(KESTREL_FPVOS_SRC fpvos/fpvos_ui.cpp fpvos/air_settings.cpp fpvos/soft_canvas.cpp)
+foreach(f font_atlas hud_buffer hud_protocol hud_view hud_arena vector_hud hud_renderer perspective_text
+        hud_source view view_tricks view_stats idle_scene betaflight)
+    list(APPEND KESTREL_FPVOS_SRC ui_lvgl/${f}.cpp)
+endforeach()
+kestrel_module(hud FOLDERS hud icons fpvos DEPS ui ui_lvgl telemetry uvc screen bsp render msp display platform dvr region system
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
-            hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp hud/instruments.cpp hud/hud_instruments.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp
-    LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
+            hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp hud/instruments.cpp hud/hud_instruments.cpp hud/ring_map.cpp
+            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/hud_fpvos.cpp hud/hud_webcam.cpp ${KESTREL_FPVOS_SRC}
+    LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES} ${SQLITE_LIBRARIES} lvgl)
+target_include_directories(kg_hud PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui_lvgl")   # its files' own includes
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 kestrel_module(web FOLDERS web DEPS hud
     SOURCES web/webstream.cpp)
 # app/ holds both mains: main.cpp on the VRX Pro's engine (through web),
 # ascent_main.cpp on the AR9311s' LVGL one.
-kestrel_module(app FOLDERS app DEPS web radio ui_lvgl)
+# The screen as a USB webcam (uvc/): the gadget's UVC function fed JPEGs
+# (libjpeg-turbo) of what hud/hud_webcam.cpp draws for it.
+find_library(TURBOJPEG_LIB NAMES turbojpeg REQUIRED)
+kestrel_module(uvc FOLDERS uvc DEPS base SOURCES uvc/uvc_out.cpp LIBS ${TURBOJPEG_LIB})
+# The webcam's pictures from the display's own copy of the screen, JPEG on
+# the VEPU (screencam/screen_cam.hpp).
+kestrel_module(screencam FOLDERS screencam DEPS uvc display hal SOURCES screencam/screen_cam.cpp)
+kestrel_module(app FOLDERS app DEPS web radio ui_lvgl uvc screencam)
 kestrel_module(splash FOLDERS splash DEPS display)
 
 # kestrel-gnd: main and the wiring, on every part.
@@ -344,6 +376,9 @@ if(KESTREL_TESTS)
     kestrel_test(sky_modes_test radio)   # the modes an air unit lists (its info's modes=)
     # The strip joiner with RGA and the DRM device stubbed (see the source).
     kestrel_test(strip_joiner_test SOURCES hal/rockchip/rga_strips.cpp)
+    kestrel_test(uvc_proto_test)          # uvc/uvc_proto.hpp: header only
+    kestrel_test(writeback_ring_test)     # display/writeback.hpp: the buffer ring, header only
+    kestrel_test(screen_cam_test)         # screencam/screen_cam.hpp: the source picked, header only
     target_compile_definitions(strip_joiner_test PRIVATE USE_RGA)
     target_include_directories(strip_joiner_test PRIVATE ${DRM_INCLUDE_DIRS})
     # base/sd_log.cpp first: the order in which the old exit crash showed

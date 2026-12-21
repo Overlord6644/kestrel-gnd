@@ -147,7 +147,8 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     };
     // Sizes are in world units at 1.0x; the frame's rows are at scale_.
     auto baseline = [&](float size) { return 512 - (canopy::kTextBig - size) * scale_ * 0.25f / frame.U; };
-    float state_x = left ? 60 : 150;
+    const bool sym = data_.symmetric;
+    float state_x = sym || left ? 60 : 150;
     auto theme_alert_color = [&](int alert, const float* normal) {
         return alert == 2 ? th.crit : alert == 1 ? th.warn : normal;
     };
@@ -167,22 +168,58 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             x += 10 * frame.U / frame.UX;
             text_.panel(layer, "\xe2\x80\xa2", true, x, baseline(canopy::kTextUnit), canopy::kTextUnit, false, th.quiet, content);
             x += text_.design_advance("\xe2\x80\xa2", canopy::kTextUnit) + 10 * frame.U / frame.UX;
-            state_x = x;
+            if (!sym) state_x = x;
             text_.panel(layer, p.secondary, true, x, baseline(canopy::kTextUnit), canopy::kTextUnit, false, th.text, content * 0.82f);
             x += digits_width(p.secondary, canopy::kTextUnit);
             text_.panel(layer, p.secondary_unit, true, x, baseline(canopy::kTextSmall), canopy::kTextSmall, false, th.text, content * 0.72f);
+            x += text_.design_advance(p.secondary_unit, canopy::kTextSmall);
         }
-    } else if (!p.primary_unit.empty()) {
-        text_.panel(layer, p.primary_unit, false, 14, baseline(canopy::kTextSmall), canopy::kTextSmall, true, th.text, content * 0.72f);
-        text_.panel(layer, p.primary, false, 14 + text_.design_advance(p.primary_unit, canopy::kTextSmall), 512, canopy::kTextBig, true, th.text, content);
-    } else text_.panel(layer, p.primary, false, 14, 512, canopy::kTextBig, true, th.quiet, content);
+        if (p.link_level >= 0) {
+            // the RC link: four rising bars, lit up to its level, then its figure
+            x += 10 * frame.U / frame.UX;
+            text_.panel(layer, "\xe2\x80\xa2", true, x, baseline(canopy::kTextUnit), canopy::kTextUnit, false, th.quiet, content);
+            x += text_.design_advance("\xe2\x80\xa2", canopy::kTextUnit) + 10 * frame.U / frame.UX;
+            const float base = baseline(canopy::kTextUnit) - 6, lit_n = p.link_level * 4;   // the ink sits above the baseline
+            const float* on = theme_alert_color(p.link_alert, th.text);
+            for (int i = 0; i < 4; ++i) {
+                const float bx = x + i * 5.0f, bh = 4.0f + 3.0f * i;
+                const auto a = canopy::project(width_, height_, true, bx, base - bh, scale_);
+                const auto b = canopy::project(width_, height_, true, bx + 3.4f, base, scale_);
+                lv_draw_rect_dsc_t bar; lv_draw_rect_dsc_init(&bar);
+                bar.bg_color = color(i < lit_n - 0.25f ? on : th.quiet);
+                bar.bg_opa = opacity(content * (i < lit_n - 0.25f ? 1.0f : 0.35f));
+                lv_area_t box{int32_t(std::lround(std::min(a.x, b.x))), int32_t(std::lround(std::min(a.y, b.y))),
+                              int32_t(std::lround(std::max(a.x, b.x))), int32_t(std::lround(std::max(a.y, b.y)))};
+                lv_draw_rect(layer, &bar, &box);
+            }
+            x += 4 * 5.0f + 4;
+            text_.panel(layer, p.link_value, true, x, baseline(canopy::kTextUnit), canopy::kTextUnit, false, on, content * 0.9f);
+        }
+    }
+    // the right blade's unit: the left's size when the blades mirror each other
+    const float right_unit = sym ? canopy::kTextUnit : canopy::kTextSmall;
+    if (!left && !p.primary_unit.empty()) {
+        text_.panel(layer, p.primary_unit, false, 14, baseline(right_unit), right_unit, true, th.text, content * 0.72f);
+        text_.panel(layer, p.primary, false, 14 + text_.design_advance(p.primary_unit, right_unit), 512, canopy::kTextBig, true,
+                    sym ? theme_alert_color(p.primary_alert, th.text) : th.text, content);
+    } else if (!left) text_.panel(layer, p.primary, false, 14, 512, canopy::kTextBig, true, th.quiet, content);
+    float right_x = 14 + digits_width(p.primary, canopy::kTextBig) + text_.design_advance(p.primary_unit, right_unit);
+    if (!left && !p.primary_label.empty()) {
+        right_x += 4;
+        text_.panel(layer, p.primary_label, false, right_x, baseline(canopy::kTextUnit), canopy::kTextUnit, true, th.quiet, content);
+        right_x += text_.design_advance(p.primary_label, canopy::kTextUnit);
+    }
     if (!left && !p.secondary.empty()) {
-        float x = 14 + digits_width(p.primary, canopy::kTextBig) + text_.design_advance(p.primary_unit, canopy::kTextSmall) + 10 * frame.U / frame.UX;
-        text_.panel(layer, "•", false, x, baseline(canopy::kTextUnit), canopy::kTextUnit, true, th.quiet, content);
-        x += text_.design_advance("•", canopy::kTextUnit) + 10 * frame.U / frame.UX;
+        float x = right_x + 10 * frame.U / frame.UX;
+        text_.panel(layer, "\xe2\x80\xa2", false, x, baseline(canopy::kTextUnit), canopy::kTextUnit, true, th.quiet, content);
+        x += text_.design_advance("\xe2\x80\xa2", canopy::kTextUnit) + 10 * frame.U / frame.UX;
         text_.panel(layer, p.secondary_unit, false, x, baseline(canopy::kTextSmall), canopy::kTextSmall, true, th.text, content * .72f);
         x += text_.design_advance(p.secondary_unit, canopy::kTextSmall);
         text_.panel(layer, p.secondary, false, x, baseline(canopy::kTextUnit), canopy::kTextUnit, true, th.text, content * .82f);
+        if (!p.secondary_label.empty()) {
+            x += digits_width(p.secondary, canopy::kTextUnit) + 4;
+            text_.panel(layer, p.secondary_label, false, x, baseline(canopy::kTextUnit), canopy::kTextUnit, true, th.quiet, content);
+        }
     }
     const float* red = canopy::kAlertRed;
     auto alert_color = [&](int alert, const float* normal) { return canopy::alert_rgb(alert, normal); };
@@ -262,16 +299,25 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             }
         }
     }
-    const float label_width = left ? text_.design_advance(p.upper_label, canopy::kTextLabel) :
+    // the widest of the four labels, so the tracks start at one place on both blades
+    float label_width = left ? text_.design_advance(p.upper_label, canopy::kTextLabel) :
         std::max(text_.design_advance(p.upper_label, canopy::kTextLabel), text_.design_advance(p.lower_label, canopy::kTextLabel));
+    if (sym) for (const auto& q : data_.panels)
+        if (q.visible) label_width = std::max({label_width, text_.design_advance(q.upper_label, canopy::kTextLabel),
+                                               text_.design_advance(q.lower_label, canopy::kTextLabel)});
     const float start = 14 + label_width + 12;
     const float* upper_label_rgb = left ? theme_alert_color(p.upper_alert, th.text) : th.text;
     const float* upper_track_rgb = left ? theme_alert_color(p.upper_alert, th.data) : th.data;
     const float upper_alpha = left && p.upper_alert ? batt_alpha : content;
     text_.panel(layer, p.upper_label, left, 14, 527, canopy::kTextLabel, !left, upper_label_rgb, upper_alpha);
     text_.panel(layer, p.lower_label, left, 14, 537, canopy::kTextLabel, !left, th.accent, content);
-    track(layer, left, start, 271, 525, 9, 20, p.upper_level, upper_track_rgb, upper_alpha, p.block);
-    track(layer, left, start, 271, 534, 4, left ? 20 : 7, p.lower_level, alert_color(p.lower_alert, th.accent), content, p.block);
+    if (sym) {   // two tracks of one size on both blades: the upper in the data colour, the lower in the accent
+        track(layer, left, start, 271, 524, 6, 20, p.upper_level, upper_track_rgb, upper_alpha, p.block);
+        track(layer, left, start, 271, 533, 6, 20, p.lower_level, alert_color(p.lower_alert, th.accent), content, p.block);
+    } else {
+        track(layer, left, start, 271, 525, 9, 20, p.upper_level, upper_track_rgb, upper_alpha, p.block);
+        track(layer, left, start, 271, 534, 4, left ? 20 : 7, p.lower_level, alert_color(p.lower_alert, th.accent), content, p.block);
+    }
     if (!p.state.empty()) {
         const float state_y = 456 + canopy::kTextState * scale_ / frame.U / 2;
         const float state_alpha = p.state_alert && p.primary_blink_dim ? content * 0.30f : (left ? content * p.state_opacity : p.state_opacity);
@@ -295,7 +341,7 @@ void HudView::panel(lv_layer_t* layer, bool left) {
                 layer->_clip_area = saved;
             }
         };
-        const float* new_rgb = p.state_alert ? theme_alert_color(p.state_alert, th.accent) : (left && p.armed ? th.accent : th.quiet);
+        const float* new_rgb = p.state_alert ? theme_alert_color(p.state_alert, th.accent) : p.state_accent ? th.accent : p.state_plain ? th.text : (left && p.armed ? th.accent : th.quiet);
         word(p.state, state_width, sw.new_from, sw.new_to, new_rgb);
         if (word_wipe) word(p.state_old, old_width, sw.old_from, sw.old_to, p.armed ? th.quiet : th.accent);
     }
@@ -383,8 +429,39 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             text_.panel(layer, body, false, 14 + text_.design_advance(tail, canopy::kTextRow), y, canopy::kTextRow, true, body_color, row_content);
         }
     };
-    row(p.detail1, p.detail1_tail, 560, th.text, alert_color(p.detail1_alert, th.text));
-    row(p.detail2, p.detail2_tail, 584, alert_color(p.detail2_alert, th.text), alert_color(p.supply_alert, th.text));
+    // Fields: columns of one width down both rows, each a grey word and its value,
+    // read left to right on either panel.
+    auto fields = [&](const std::vector<HudField>& fs, const std::string& title, float y) {
+        constexpr float kTitle = 40, kGap = 3;
+        size_t n = std::max<size_t>({1, p.fields1.size(), p.fields2.size()});
+        if (sym) for (const auto& q : data_.panels) if (q.visible) n = std::max({n, q.fields1.size(), q.fields2.size()});
+        const float slot = (240 - kTitle) / float(std::max<size_t>(n, 1));
+        if (!title.empty()) text_.panel(layer, title, left, 14, y - 1, canopy::kTextLabel, !left, th.accent, row_content);
+        for (size_t i = 0; i < fs.size(); ++i) {
+            const auto& f = fs[i];
+            const float lw = f.label.empty() ? 0 : text_.design_advance(f.label, canopy::kTextLabel) + kGap;
+            const float vw = text_.design_advance(f.value, canopy::kTextRow);
+            const float uw = f.unit.empty() ? 0 : text_.design_advance(f.unit, canopy::kTextLabel) + kGap;
+            const float* value_rgb = alert_color(f.alert, th.text);
+            if (left) {
+                const float x = 14 + kTitle + slot * float(i);
+                if (lw) text_.panel(layer, f.label, true, x, y - 1, canopy::kTextLabel, false, th.quiet, row_content);
+                text_.panel(layer, f.value, true, x + lw, y, canopy::kTextRow, false, value_rgb, row_content);
+                if (uw) text_.panel(layer, f.unit, true, x + lw + vw + kGap, y - 1, canopy::kTextLabel, false, th.quiet, row_content);
+            } else {
+                // from the outer edge inward; the first field is the innermost, read left to right
+                // mirrored: the last field the outermost, so the screen reads left to right
+                const float x = 14 + kTitle + slot * float(fs.size() - 1 - i);
+                if (uw) text_.panel(layer, f.unit, false, x, y - 1, canopy::kTextLabel, true, th.quiet, row_content);
+                text_.panel(layer, f.value, false, x + uw, y, canopy::kTextRow, true, value_rgb, row_content);
+                if (lw) text_.panel(layer, f.label, false, x + uw + vw + kGap, y - 1, canopy::kTextLabel, true, th.quiet, row_content);
+            }
+        }
+    };
+    if (!p.fields1.empty()) fields(p.fields1, p.title1, 560);
+    else row(p.detail1, p.detail1_tail, 560, th.text, alert_color(p.detail1_alert, th.text));
+    if (!p.fields2.empty()) fields(p.fields2, p.title2, 584);
+    else row(p.detail2, p.detail2_tail, 584, alert_color(p.detail2_alert, th.text), alert_color(p.supply_alert, th.text));
 }
 void HudView::status(lv_layer_t* layer) {
     if (!data_.show_status) return;

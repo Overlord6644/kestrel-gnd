@@ -78,7 +78,7 @@ static int from_autopilot(struct craft_view *v, const struct mav_frame *f, int64
 		if (mav_u16(p + 14) == 0xffff)
 			return 0;
 		v->volts = mav_u16(p + 14) / 1000.0f;
-		v->amps = mav_i16(p + 16) < 0 ? 0 : mav_i16(p + 16) / 100.0f;
+		v->amps = mav_i16(p + 16) == -1 ? NAN : mav_i16(p + 16) < 0 ? 0 : mav_i16(p + 16) / 100.0f;   /* -1: no sensor */
 		v->left = (int8_t)p[30];
 		if (v->ardupilot && guess_cells(v->volts) > v->cells)
 			v->cells = guess_cells(v->volts);
@@ -126,6 +126,8 @@ static int from_camera(struct craft_view *v, const struct mav_frame *f, int64_t 
 		v->stall = p[7];
 		text(v->mode, p + 8, 16);
 		text(v->warning, p + 24, 60);
+		for (v->motors = 0; v->motors < 8 && mav_u16(p + 84 + 2 * v->motors); v->motors++)
+			v->motor_rpm[v->motors] = mav_u16(p + 84 + 2 * v->motors) * 10;
 		v->craft_at = now;
 		return 1;
 	case MSG_WYVERN_AIR:
@@ -137,6 +139,10 @@ static int from_camera(struct craft_view *v, const struct mav_frame *f, int64_t 
 		v->temperature = (int8_t)p[9];
 		v->reduced = p[12];
 		v->night = p[13];
+		v->signal_air = p[10];
+		v->signal_ground = p[11];
+		v->channel = p[14];
+		v->cpu = p[15] ? p[15] - 1 : -1;   /* the air unit's, %; 0 sent: not known */
 		v->air_at = now;
 		return 1;
 	case MSG_WYVERN_BOXES:

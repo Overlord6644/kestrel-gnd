@@ -23,6 +23,8 @@ public:
     // datagram that changed something.
     bool start(int port, std::function<void()> heard);
     void stop();
+    // Every datagram as it came, from its thread (fpvOS takes them so: hud/hud_fpvos.cpp).
+    void tap(std::function<void(const uint8_t*, int)> t);
 
     craft_view get() const;
     // A datagram as if it had come in (the tests).
@@ -34,6 +36,7 @@ private:
     mav_in in_{};
     bool changed_ = false;
     std::function<void()> heard_;
+    std::function<void(const uint8_t*, int)> tap_;
     std::atomic<bool> stop_{false};
     std::thread thread_;
     int fd_ = -1;

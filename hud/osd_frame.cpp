@@ -6,6 +6,25 @@
 #include "system/gnd/link_range.hpp"
 #include "ui/right_panel_text.hpp"
 #include "ui/canopy.hpp"
+#include <ctime>
+#include <sys/stat.h>
+
+namespace {
+// pcpilot on the PC watching (it records the flight there): the VRX's Record
+// on Arm stands aside. wyvern-gnd rewrites the file every second while a
+// screen elsewhere says hello; a file older than 3 s is a stale one. A PC
+// that only shows the webcam (uvc/) is no such screen: the VRX records then.
+// Asked at most once a second.
+bool pc_records(uint64_t now_us) {
+    static uint64_t at = 0;
+    static bool on = false;
+    if (at && now_us - at < 1000000) return on;
+    at = now_us;
+    struct stat st;
+    on = !stat("/tmp/wyvern/pc_screen", &st) && time(nullptr) - st.st_mtime < 3;
+    return on;
+}
+}  // namespace
 
 void OSD::render_frame() {
     if (!layer_ready_) return;
@@ -14,6 +33,14 @@ void OSD::render_frame() {
     if (!frame_begin(f)) return;   // the gallery took the frame
     frame_take(f);
     frame_video(f);
+    if (fpvos_) {                  // fpvOS's screens, pcpilot's: nothing of this HUD
+        render_fpvos(f);
+        draw_prompt(f.screen_w, f.screen_h);
+        capture_webcam(f);
+        if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);
+        present_frame();
+        return;
+    }
     draw_backdrop(f);
     draw_idle_title(f);
     draw_shade(f);
@@ -30,6 +57,7 @@ void OSD::render_frame() {
     draw_link_edge(f);
     draw_menu(f);
     draw_prompt(f.screen_w, f.screen_h);
+    capture_webcam(f);
     if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);   // before the swap
     present_frame();
 }
@@ -201,7 +229,8 @@ void OSD::frame_timers() {
     {
         DvrRecorder& r = DvrRecorder::instance();
         const std::string open = r.current_file();
-        const auto act = rec_on_arm_.update(get_time_us() / 1000, arm, prefs_.rec_on_arm, r.is_recording(), open);
+        const bool on_arm = prefs_.rec_on_arm && !pc_records(get_time_us());
+        const auto act = rec_on_arm_.update(get_time_us() / 1000, arm, on_arm, r.is_recording(), open);
         if (act == kestrel_ui::RecordOnArm::Action::Start) {
             printf("dvr: armed - recording\n");
             rec_ask_ = 1; rec_ask_file_.clear();

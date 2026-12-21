@@ -371,6 +371,7 @@ void OSD::notify_video_frame(bool is_keyframe) {
     // stall (the lock screen, stale-picture dimming and the red rails all key
     // off frame freshness), and the one that confirms video on this link.
     const uint64_t prev_frame_us = last_fpv_frame_us_.exchange(now);
+    if (fpvos_) fpvos_->video_frame(now);
     bool edge = prev_frame_us == 0 || now - prev_frame_us > 400000;
     if (video_frames_.fetch_add(1, std::memory_order_relaxed) + 1 - connect_frames_.load(std::memory_order_relaxed) ==
         kFramesForVideo)

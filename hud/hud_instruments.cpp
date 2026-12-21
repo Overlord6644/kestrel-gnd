@@ -4,6 +4,18 @@
 #include "hud/instruments.hpp"
 #include "hud/osd_detail.hpp"
 #include "telemetry/craft_feed.hpp"
+#include "hud/ring_map.hpp"
+#include <cstdlib>
+
+namespace {
+// The ring map's pack: the one map_sync.sh copies from pcpilot, or
+// KESTREL_MAP_PACK. One canvas, one layer, for the program's life.
+RingLayer& ring_layer() {
+    const char* pack = std::getenv("KESTREL_MAP_PACK");
+    static RingLayer layer(pack && *pack ? pack : "/root/maps/swisstopo.mbtiles");
+    return layer;
+}
+}  // namespace
 
 void OSD::draw_instruments(Frame& f) {
     if (!prefs_.instruments || !f.hud_panels) return;
@@ -18,5 +30,7 @@ void OSD::draw_instruments(Frame& f) {
     std::copy(t.warn, t.warn + 3, l.warn);
     std::copy(t.crit, t.crit + 3, l.crit);
     l.fade = 1.0f - ui_wake_;
-    instruments::draw(*canvas_, v, (int64_t)get_time_us(), l);
+    const int64_t now = (int64_t)get_time_us();
+    ring_layer().prepare(*canvas_, v, now, l);
+    instruments::draw(*canvas_, v, now, l);
 }

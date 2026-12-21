@@ -211,6 +211,8 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     right.detail2 = rate_line(linked ? link.video_mbps : 0, linked ? link.link_mbps : 0,
                               video_fresh && v.latency_ms >= 0 ? float(v.latency_ms) : -1, nullptr, 0,
                               video_fresh ? int(v.height) : 0, int(v.fps)) + "   \xee\x80\x81";
+    // A host that knows more of the craft than the backend fills the rows its own way.
+    if (m.panel_rows) m.panel_rows(data, now);
     // ARENA in place of the canopy, as on the VRX Pro (hud_arena.cpp).
     if ((data.arena_style = m.arena_style())) {
         for (auto& p : data.panels) p.visible = false;

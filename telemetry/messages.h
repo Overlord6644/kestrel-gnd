@@ -10,7 +10,9 @@
 	X(SYS_STATUS,              1,   124) \
 	X(SYSTEM_TIME,             2,   137) \
 	X(PARAM_REQUEST_READ,     20,   214) \
+	X(PARAM_REQUEST_LIST,     21,   159) \
 	X(PARAM_VALUE,            22,   220) \
+	X(PARAM_SET,              23,   168) \
 	X(GPS_RAW_INT,            24,    24) \
 	X(RAW_IMU,                27,   144) \
 	X(ATTITUDE,               30,    39) \
