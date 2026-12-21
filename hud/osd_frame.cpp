@@ -9,6 +9,25 @@
 #include "system/gnd/link_range.hpp"
 #include "ui/right_panel_text.hpp"
 #include "ui/canopy.hpp"
+#include <ctime>
+#include <sys/stat.h>
+
+namespace {
+// pcpilot on the PC watching (it records the flight there): the VRX's Record
+// on Arm stands aside. wyvern-gnd rewrites the file every second while a
+// screen elsewhere says hello; a file older than 3 s is a stale one. A PC
+// that only shows the webcam (wyvern/uvc/) is no such screen: the VRX records then.
+// Asked at most once a second.
+bool pc_records(uint64_t now_us) {
+    static uint64_t at = 0;
+    static bool on = false;
+    if (at && now_us - at < 1000000) return on;
+    at = now_us;
+    struct stat st;
+    on = !stat("/tmp/wyvern/pc_screen", &st) && time(nullptr) - st.st_mtime < 3;
+    return on;
+}
+}  // namespace
 
 void OSD::render_frame() {
     if (!layer_ready_) return;
@@ -278,7 +297,8 @@ void OSD::frame_timers() {
     {
         DvrRecorder& r = DvrRecorder::instance();
         const std::string open = r.current_file();
-        const auto act = rec_on_arm_.update(get_time_us() / 1000, arm, prefs_.rec_on_arm, r.is_recording(), open);
+        const bool on_arm = prefs_.rec_on_arm && !pc_records(get_time_us());
+        const auto act = rec_on_arm_.update(get_time_us() / 1000, arm, on_arm, r.is_recording(), open);
         if (act == kestrel_ui::RecordOnArm::Action::Start) {
             // 3: a repeat of the arming's start, its failure without the tone.
             const bool again = rec_on_arm_.starts() > 1;
