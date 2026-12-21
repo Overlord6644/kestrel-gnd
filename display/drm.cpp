@@ -63,6 +63,14 @@ void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
 	assert(!ret);
     printf("modeset_prepare successful. Using connector %u, crtc %u\n", output_list->connector.id, output_list->crtc.id);
     fflush(stdout);
+    // The screen copied back by the VOP, for the USB webcam: every commit
+    // may carry a capture, the OSD's blocking ones through this hook.
+    wb_.probe(drm_fd, output_list->crtc.id);
+    output_list->commit_hook = [](drmModeAtomicReq* req, int ok, void* ctx) {
+        auto* wb = static_cast<display::Writeback*>(ctx);
+        if (ok < 0) wb->attach(req); else wb->committed(ok == 1);
+    };
+    output_list->commit_hook_ctx = &wb_;
     output_list->allow_vrr = enable_vrr;
     follow_done_fps_ = follow_done_lines_ = 0;
 
@@ -1236,7 +1244,9 @@ bool DrmDevice::page_flip(int fb_id, uint64_t recv_ts, uint64_t dec_start_ts, ui
     flip_picture_.reset();
     if (tap_.recording() && pic)
         tap_.submitted(pic, osd_fb, osd_gen, vx, vy, vw, vh, sx, sy, sw, sh, submit_us);
+    wb_.attach(output_list->video_request);
     int ret = drmModeAtomicCommit(drm_fd, output_list->video_request, flags, (void*)(uintptr_t)seq);
+    wb_.committed(ret == 0);
     if (ret != 0) tap_.submit_failed();
     if (ret == 0 && pic) {
         std::lock_guard<std::mutex> lk(shown_m_);
@@ -1519,6 +1529,8 @@ void DrmDevice::perform_modeset_video(int fb_id) {
 }
 
 void DrmDevice::cleanup() {
+    wb_.stop();
+    if (output_list) output_list->commit_hook = nullptr;
     // Stop the event thread before anything it uses is freed: it probes the
     // connector (output_list) every 2 s, and polls with a 500 ms timeout.
     event_thread_exit = true;

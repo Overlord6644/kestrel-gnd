@@ -16,6 +16,7 @@
 #include "display/refresh_sync.hpp"
 
 class ScreenTap;
+namespace display { class Writeback; }
 
 // Render cadence: measured from hardware flip-completion timestamps, so it captures
 // what the eye sees regardless of whether a hiccup came from the link, decode, or
@@ -172,6 +173,9 @@ public:
     virtual void start_screen_tap() = 0;            // seeded with what is on screen now
     // A HUD buffer's DMA-BUF (owned by the display) and pitch in bytes, -1 if none.
     virtual int osd_fb_dmabuf(uint32_t fb_id, uint32_t* stride) = 0;
+    // The screen copied by the display controller (display/writeback.hpp),
+    // null where there is none.
+    virtual display::Writeback* writeback() { return nullptr; }
 
     // ---- shutting down ---------------------------------------------------------
     virtual void cond_signal() = 0;                 // wakes whoever waits on a flip, as the app stops

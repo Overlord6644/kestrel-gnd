@@ -89,6 +89,12 @@ struct modeset_output {
 	bool initialized;
 	bool allow_vrr;
 	bool vrr_capable;	/* the connector's vrr_capable: a FreeSync/VRR sink */
+
+	/* Called around modeset_perform_modeset's commit: before it (ok -1), to
+	 * add to the request (the screen's writeback, display/writeback.hpp), and
+	 * after it (ok 1 or 0). NULL: none. */
+	void (*commit_hook)(drmModeAtomicReq *req, int ok, void *ctx);
+	void *commit_hook_ctx;
 };
 
 
