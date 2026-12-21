@@ -72,6 +72,7 @@ int hud_choice(const UiPreferences& p, const std::string& id, const HudCaps& cap
     if (id == "debug") return p.debug || p.fps_counter;   // one toggle: either on reads ON
     if (id == "fps_counter") return p.fps_counter;
     if (id == "rec_on_arm") return p.rec_on_arm;
+    if (id == "instruments") return p.instruments;
     return -1;
 }
 
@@ -87,6 +88,7 @@ bool set_hud_choice(UiPreferences& p, const std::string& id, int v, const HudCap
     else if (id == "debug" && in(2)) p.debug = p.fps_counter = v;   // the logs and the figures together
     else if (id == "fps_counter" && in(2)) p.fps_counter = v;
     else if (id == "rec_on_arm" && in(2)) p.rec_on_arm = v;
+    else if (id == "instruments" && in(2)) p.instruments = v;
     else return false;
     return true;
 }
@@ -126,6 +128,9 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     if (p.hud != 0 && style < int(caps.styles.size()) && caps.styles[size_t(style)].canopy)
         rows.push_back(choice("per_cell", "Canopy Voltage", at("per_cell"), {"PER CELL", "PACK"},
             "The canopy's headline voltage: per cell reads the same on any pack size."));
+    if (caps.instruments && p.hud != 0)
+        rows.push_back(choice("instruments", "Instruments", at("instruments"), off_on(),
+            "Horizon, speed, height, compass, way home, warnings and the camera's detections over the picture."));
     rows.push_back(choice("clock", "Clock", at("clock"), {"OFF", "IDLE ONLY 12H", "IDLE ONLY 24H", "ON 12H", "ON 24H"},
         "When the time is shown at the top of the screen, and how it is written."));
     rows.push_back(choice("dynamic", "Dynamic HUD", at("dynamic"), {"OFF", "SMALL", "MEDIUM", "EXTREME"},

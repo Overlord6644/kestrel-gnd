@@ -47,6 +47,7 @@ UiPreferences read_preferences_file(const std::string& path) {
         else if (key == "bf_osd" && (value==0 || value==1)) result.bf_osd=value!=0;
         else if (key == "debug" && (value==0 || value==1)) result.debug=value!=0;
         else if (key == "link_edge_warning" && (value==0 || value==1)) result.link_edge_warning=value!=0;
+        else if (key == "instruments" && (value==0 || value==1)) result.instruments=value!=0;
         else if (key == "fps_counter" && (value==0 || value==1)) result.fps_counter=value!=0;
         else if (key == "hud" && (value >= 0 && value <= 2)) { result.hud = value != 0 ? 1 : 0; result.hud_warnings = value == 2; }
         else if (key == "per_cell" && (value == 0 || value == 1)) result.per_cell = value != 0;
@@ -109,6 +110,7 @@ UiPreferences load_preferences(Settings& s, const UiPreferences& defaults) {
         if (v >= 0 && v <= 3) p.dynamic = v;
     }
     if (has(s, hud_debug)) p.debug = s.get(hud_debug);
+    if (has(s, instruments)) p.instruments = s.get(instruments);
     if (has(s, link_edge_warning)) p.link_edge_warning = s.get(link_edge_warning);
     if (has(s, ui_scale)) {
         const float v = s.get(ui_scale);
@@ -169,6 +171,7 @@ void store_preferences(Settings& s, const UiPreferences& p, const UiPreferences&
     }
     put(hud_reactivity, p.dynamic, p.dynamic != d.dynamic);
     put(hud_debug, p.debug, p.debug != d.debug);
+    put(instruments, p.instruments, p.instruments != d.instruments);
     put(link_edge_warning, p.link_edge_warning, p.link_edge_warning != d.link_edge_warning);
     put(ui_scale, p.ui_scale / 10.0f, p.ui_scale != d.ui_scale);
     put(hud_height, p.hud_height, p.hud_height != d.hud_height);
