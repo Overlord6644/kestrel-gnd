@@ -9,3 +9,5 @@ function(wyvern_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 wyvern_test(craft_feed_test telemetry)   # the craft's MAVLink, read as it comes
+wyvern_test(uvc_proto_test)              # uvc/uvc_proto.hpp: the webcam's controls, header only
+wyvern_test(screen_cam_test)             # screencam/screen_cam.hpp: the source picked, header only

@@ -20,6 +20,7 @@ void OSD::render_frame() {
     if (fpvos_) {                  // fpvOS's screens, pcpilot's: nothing of this HUD
         render_fpvos(f);
         draw_prompt(f.screen_w, f.screen_h);
+        capture_webcam(f);
         if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);
         present_frame();
         return;
@@ -42,6 +43,7 @@ void OSD::render_frame() {
     capture_overlay(f);   // the recording's HUD overlay track (hud/osd_overlay.cpp)
     draw_menu(f);
     draw_prompt(f.screen_w, f.screen_h);
+    capture_webcam(f);
     if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);   // before the swap
     present_frame();
 }

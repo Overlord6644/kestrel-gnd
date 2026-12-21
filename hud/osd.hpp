@@ -212,6 +212,10 @@ class OSD : public display::VideoListener {
         std::atomic<uint64_t> last_fpv_frame_us_{0};   // last frame notify timestamp (the renderer)
         // fpvOS's screens in place of this HUD (KESTREL_FPVOS): pcpilot's own
         std::unique_ptr<FpvosLayer> fpvos_;
+        // the USB webcam's picture (hud_webcam.cpp): the overlay copied, the
+        // picture drawn, its pixels
+        render::ImageId webcam_overlay_ = 0, webcam_layer_ = 0;
+        std::vector<uint8_t> webcam_px_;
         uint64_t   last_bg_signal_us_    = 0;   // throttles idle bg-video redraws
         // DISPLAY > No Signal (base::NoSignal). IDLE SCREEN: the picture gone
         // for kNoSignalIdleAfterUs takes the HUD back to the idle screen
@@ -1044,6 +1048,7 @@ class OSD : public display::VideoListener {
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
         void draw_instruments(Frame& f);         // hud_instruments.cpp: from the craft's telemetry
         void render_fpvos(Frame& f);             // hud_fpvos.cpp: fpvOS's picture in place of all that
+        void capture_webcam(Frame& f);           // hud_webcam.cpp: the USB webcam's picture
         void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_menu(Frame& f);                // hud_menu.cpp
         // Video link warning level for this frame: 0 fine, 1 amber, 2 red.

@@ -37,11 +37,26 @@ include(wyvern/fpvos/sources.cmake)
 # The ring map reads MBTiles packs.
 pkg_check_modules(SQLITE REQUIRED sqlite3)
 
+# The screen as a USB webcam (uvc/): the gadget's UVC function fed JPEGs, from
+# the display's writeback through the hardware encoder (screencam/), or of
+# what the GPU draws for it (hud/hud_webcam.cpp), compressed by libjpeg-turbo.
+# Without libjpeg-turbo (a PC build) only the encoder's are sent.
+find_library(TURBOJPEG_LIB NAMES turbojpeg)
+if(TURBOJPEG_LIB)
+    kestrel_module(uvc FOLDERS wyvern/uvc DEPS base SOURCES wyvern/uvc/uvc_out.cpp LIBS ${TURBOJPEG_LIB})
+    target_compile_definitions(kg_uvc PRIVATE KESTREL_TURBOJPEG=1)
+else()
+    kestrel_module(uvc FOLDERS wyvern/uvc DEPS base SOURCES wyvern/uvc/uvc_out.cpp)
+endif()
+kestrel_module(screencam FOLDERS wyvern/screencam DEPS uvc display hal
+    SOURCES wyvern/screencam/screen_cam.cpp)
+
 set(WYVERN_MSP_DEPS telemetry)
 set(WYVERN_HUD_FOLDERS wyvern/hud wyvern/instruments wyvern/fpvos)
-set(WYVERN_HUD_DEPS ui_lvgl telemetry)
+set(WYVERN_HUD_DEPS ui_lvgl telemetry uvc)
 set(WYVERN_HUD_SOURCES
     wyvern/instruments/instruments.cpp wyvern/instruments/ring_map.cpp
-    wyvern/hud/hud_instruments.cpp wyvern/hud/hud_fpvos.cpp
+    wyvern/hud/hud_instruments.cpp wyvern/hud/hud_fpvos.cpp wyvern/hud/hud_webcam.cpp
     ${FPVOS_UI_SOURCES} ${FPVOS_UI_RECORDING_SOURCES})
 set(WYVERN_HUD_LIBS ${SQLITE_LIBRARIES} lvgl)
+set(WYVERN_APP_DEPS uvc screencam)
