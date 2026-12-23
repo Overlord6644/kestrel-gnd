@@ -109,6 +109,11 @@ int main(int argc, char **argv)
 	////////////////////////////////// SIGNAL SETUP
 	signals_install();
 
+	// The USB webcam's node opened first: while nobody holds it the kernel keeps
+	// the whole USB gadget off, the network to the PC included, and the display
+	// below waits for a screen when none is plugged in (a headless VRX).
+	UvcOut::instance().start();
+
 	//////////////////////////////////  DISPLAY SETUP
 	// The display, and what the HUD draws with: the platform's (platform/<box>.cpp).
 	std::shared_ptr<display::Display> dev;
@@ -248,10 +253,9 @@ int main(int argc, char **argv)
     wifi_ap_set_page_port(g_settings.get(httpd::setting::web_port));
     if (g_settings.get(httpd::setting::web_stream))
         WebStream::instance().start(g_settings.get(httpd::setting::web_port));
-    // The screen as a USB webcam, when the gadget has the function: its
+    // The screen as a USB webcam (started above, before the display): its
     // pictures the display's own copy of the screen, JPEG on the VEPU, where
     // the box has both (else the HUD's GPU draws them).
-    UvcOut::instance().start();
     if (dev && dev->has_output())
         screencam::ScreenCam::instance().start(dev, platform::make_jpeg_encoder());
 
