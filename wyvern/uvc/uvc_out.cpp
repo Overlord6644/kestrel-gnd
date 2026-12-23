@@ -34,6 +34,13 @@ constexpr int kQueuedMax = 3;                   // queued at once: the latency, 
 constexpr uint64_t kRepeatUs = 100000;          // a still screen: the last picture again
 
 const char* kFunctions = "/sys/kernel/config/usb_gadget/g1/functions";
+// There while a PC watches the webcam: the VRX's dvr_share.sh takes the DVR
+// back from the PC's USB disk then, and gives it back once it is gone.
+const char* kWatchedFlag = "/tmp/wyvern/webcam_on";
+void set_watched(bool on) {
+    if (!on) { unlink(kWatchedFlag); return; }
+    if (FILE* f = std::fopen(kWatchedFlag, "w")) std::fclose(f);
+}
 
 // The UVC function's directory in configfs, "" if the gadget has none.
 std::string function_dir() {
@@ -364,14 +371,17 @@ void UvcOut::run() {
         const uvc::Frame* f = s.frame();
         if (!f) return;
         if (jpeg_w != f->w || jpeg_h != f->h) black(f->w, f->h);
-        if (s.stream_on(jpeg, jpeg_w, jpeg_h))
+        if (s.stream_on(jpeg, jpeg_w, jpeg_h)) {
+            set_watched(true);
             std::printf("uvc: the PC watches the screen: %dx%d at %u fps (%s)\n", f->w, f->h,
                         uvc::interval_hz(s.commit.dwFrameInterval), s.bulk ? "bulk" : "isochronous");
+        }
         publish();
     };
     auto end_stream = [&] {
         const bool was = s.on;
         s.stream_off();
+        if (was) set_watched(false);
         if (was) std::printf("uvc: the PC no longer watches the screen (%u pictures sent)\n", s.sent);
         publish();
     };
