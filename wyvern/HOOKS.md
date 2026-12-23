@@ -24,6 +24,7 @@ gehee's `next` can only conflict here.
 | `app/wiring.cpp` | its radio: RTP from the system's (APFPV or WFB-ng), the telemetry started |
 | `app/main.cpp` | no baseband watchdog on it |
 | `display/settings.hpp` | more commit margin on its 6.1 kernel |
+| `display/drm.cpp` | `KESTREL_HEADLESS=1`: with no screen, a virtual one (the HDMI connector forced on, a standard timing) instead of waiting for a screen - the webcam's pictures on a box with no screen |
 
 ## Wyvern's parts
 
