@@ -21,7 +21,7 @@ change in his files is listed in [HOOKS.md](HOOKS.md), each line with why.
 | `wyvern/screencam/` | the webcam's pictures: the display's writeback through the hardware JPEG encoder, or the GPU's |
 | `wyvern/tests/` | our tests, run by ctest with gehee's (`tests.cmake`) |
 | `wyvern/wyvern.cmake` | our parts, and the `WYVERN_*` lists CMakeLists.txt adds to its own |
-| `bsp/sphere_link.cpp`, `platform/sphere_link.cpp`, `radio/rtp_*` | the Sphere Link, as gehee adds a board (`KESTREL_BOARD=spherelink`) |
+| `bsp/sphere_link.cpp`, `platform/sphere_link.cpp`, `platform/sphere_link_panel.cpp`, `radio/rtp_*` | the Sphere Link, as gehee adds a board (`KESTREL_BOARD=spherelink`) |
 | `display/writeback.*`, `hal/jpeg_encoder.hpp`, `hal/rockchip/mpp_jpeg.*` | the screen copied back by the display, JPEG on the VEPU: general, any Rockchip box |
 | `radio/bb_none.cpp` | a build without the AR8030 client library |
 

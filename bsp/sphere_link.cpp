@@ -1,5 +1,6 @@
-// Eachine Sphere Link (RK3566, Radxa Zero 3). Its buttons are GPIO keys on the
-// input layer, not a resistor ladder; no supply reading, no AR8030 image.
+// Eachine Sphere Link (RK3566, Radxa Zero 3). Its buttons are plain GPIO lines
+// (read by platform/sphere_link_panel.cpp), not a resistor ladder; no supply
+// reading, no AR8030 image.
 #include "bsp/bsp.hpp"
 
 namespace bsp {

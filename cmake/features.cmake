@@ -58,7 +58,7 @@ elseif(KESTREL_BOARD STREQUAL "spherelink")
     endif()
     set(KESTREL_BOARD_SRC bsp/sphere_link.cpp)
     set(KESTREL_PLATFORM_SRC platform/sphere_link.cpp)
-    set(KESTREL_PANEL_SRC platform/adc_ladder_panel.cpp)   # the board has none: no keys
+    set(KESTREL_PANEL_SRC platform/sphere_link_panel.cpp)   # its GPIO buttons
 elseif(KESTREL_BOARD STREQUAL "ascent")
     if(NOT KESTREL_HAL STREQUAL "ar9311")
         message(FATAL_ERROR "KESTREL_BOARD=ascent needs KESTREL_HAL=ar9311")
