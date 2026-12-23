@@ -30,6 +30,43 @@
 
 
 
+// A virtual screen, for a box run with no screen at all (KESTREL_HEADLESS=1:
+// the Sphere Link as the PC's USB webcam). The HDMI connector forced
+// "connected" through sysfs - the VOP then scans out to nothing - and driven
+// at the standard timing of the mode asked for (1920x1080@60 by default), so
+// the HUD is drawn and the display's copy of the screen (the webcam's
+// pictures) works as with a screen. "on" asks it, "detect" hands the
+// connector back to its hot-plug line. A screen plugged in later shows by its
+// EDID (check_display_hotplug: a new screen ID) and kestrel-gnd restarts
+// in that screen's own mode.
+static bool headless_wanted() {
+    const char *v = getenv("KESTREL_HEADLESS");
+    return v && v[0] == '1';
+}
+static int force_hdmi(int fd, const char *card, const char *state) {
+    drmModeRes *res = drmModeGetResources(fd);
+    if (!res) return 0;
+    const char *base = strrchr(card, '/');
+    base = base ? base + 1 : card;
+    int done = 0;
+    for (int i = 0; i < res->count_connectors; i++) {
+        drmModeConnector *c = drmModeGetConnectorCurrent(fd, res->connectors[i]);
+        if (!c) continue;
+        if (c->connector_type == DRM_MODE_CONNECTOR_HDMIA) {
+            char path[96];
+            snprintf(path, sizeof(path), "/sys/class/drm/%s-HDMI-A-%u/status", base, c->connector_type_id);
+            if (FILE *f = fopen(path, "w")) {
+                done |= fputs(state, f) >= 0;
+                done &= fclose(f) == 0;
+                printf("[drm] %s: %s\n", path, state);
+            }
+        }
+        drmModeFreeConnector(c);
+    }
+    drmModeFreeResources(res);
+    return done;
+}
+
 void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
     enable_vrr = vrr;
     int ret;
@@ -48,7 +85,17 @@ void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
 	assert(drm_fd >= 0);
 	output_list = (struct modeset_output *)malloc(sizeof(struct modeset_output));
     output_list_original = output_list;
+    // A connector a virtual screen forced on (a run before this one) is
+    // handed back first: a real screen, if there is one now, is taken as it is.
+    if (headless_wanted()) force_hdmi(drm_fd, card, "detect");
 	ret = modeset_prepare(drm_fd, output_list, &mode);
+    if (ret != 0 && headless_wanted() && force_hdmi(drm_fd, card, "on")) {
+        kms_mode_key v = mode;
+        if (!v.w || !v.h || !v.hz) { v.w = 1920; v.h = 1080; v.hz = 60; }
+        v.kind = 1;   // its standard timing ("!"): a forced connector lists no such mode
+        ret = modeset_prepare(drm_fd, output_list, &v);
+        printf("[drm] no screen: %s\n", ret == 0 ? "a virtual one (KESTREL_HEADLESS)" : "the virtual one failed too");
+    }
     // No connected display is not fatal: booting headless (or with a flaky HDMI
     // cable) used to fall through the compiled-out assert below onto an
     // UNINITIALIZED output struct. Wait here and pick the display up when it
