@@ -18,7 +18,7 @@ gehee's `next` can only conflict here.
 
 | File | Change |
 |---|---|
-| `cmake/features.cmake`, `kestrel_gnd_features.h.in` | `KESTREL_BOARD=spherelink` |
+| `cmake/features.cmake`, `kestrel_gnd_features.h.in` | `KESTREL_BOARD=spherelink`; its panel `platform/sphere_link_panel.cpp` (the GPIO buttons) |
 | `bsp/board.cpp`, `bsp/bsp.hpp` | its `Board` |
 | `CMakeLists.txt` (radio) | `radio/rtp_link.cpp`, `radio/rtp_depay.cpp`; their test |
 | `app/wiring.cpp` | its radio: RTP from the system's (APFPV or WFB-ng), the telemetry started |
@@ -38,5 +38,5 @@ gehee's `next` can only conflict here.
 | `tools/test/hud_shot.cpp` | `HUD_SHOT_FLIGHT`: the instruments from telemetry | instruments |
 | `ui/model.hpp`, `ui/hud_data.cpp` | `Model::panel_rows`: the canopy's spots filled after the layout | fpvOS library |
 | `hud/osd.hpp`, `hud/osd.cpp`, `hud/osd_frame.cpp`, `hud/osd_keys.cpp`, `hud/osd_video.cpp` | fpvOS's picture in place of this HUD, its keys, its video clock | fpvOS library |
-| `hud/osd.hpp`, `hud/osd_frame.cpp`, `app/main.cpp` | the webcam's picture taken, the webcam started and stopped | webcam |
+| `hud/osd.hpp`, `hud/osd_frame.cpp`, `app/main.cpp` | the webcam's picture taken, the webcam started (before the display: a headless box waits there for a screen, and the USB gadget stays off until the webcam's node is open) and stopped | webcam |
 | `hud/osd_frame.cpp` | Record on Arm stands aside while pcpilot records | pcpilot |
