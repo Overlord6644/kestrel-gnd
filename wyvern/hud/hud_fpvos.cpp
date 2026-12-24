@@ -243,7 +243,15 @@ static void latency_figure(LatencyRing& ring, pthread_mutex_t& lock, FpvosLayer:
     // A PC's own figure (air.peer) is not drawn here: this OSD is the HDMI's
     // and the webcam's alike, and the PC says its own in its window's title
     // (pcpilot's latency.c). fpvos_ui still takes one (FuiLatency.peer_ms).
-    facts.latency_ms = own.median;
+    // The screen's own lag (KESTREL_PANEL_MS, calibrated from photos of a
+    // timer) is added to what this OSD shows, not to the REPORT: a capture
+    // card that takes this HDMI does not see this screen's panel.
+    static const float panel_ms = [] {
+        const char* e = std::getenv("KESTREL_PANEL_MS");
+        const float v = e && *e ? (float)std::atof(e) : 0.0f;
+        return v > 0 && v < 100 ? v : 0.0f;
+    }();
+    facts.latency_ms = own.median >= 0 ? own.median + panel_ms : own.median;
     facts.latency_quality = own.n ? 2 : 0;
 }
 
