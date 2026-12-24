@@ -71,6 +71,10 @@ void AirTimes::readable() {
             e.cap_us = f.capture_us;
             e.ready_us = f.ready_us;
             e.early = f.flags & SC_FLAG_PRE;
+            if (f.flags & SC_FLAG_SENSOR) {
+                exposure_ = f.exposure_us;
+                exposure_at_ = ltrace::now_us();
+            }
             heard_ += !e.early;
             early_ += e.early;
             std::lock_guard<std::mutex> l(m_);

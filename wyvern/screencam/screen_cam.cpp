@@ -1,6 +1,7 @@
 #include "wyvern/screencam/screen_cam.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
@@ -20,7 +21,7 @@
 namespace screencam {
 
 namespace {
-constexpr int kQuality = 80;                    // the VEPU's JPEG
+constexpr int kQuality = 70;                    // the VEPU's JPEG: ~25 ms at 1080p, room for 30 fps
 constexpr int kBuffers = 3;                     // writeback: one written, one encoded, one spare
 constexpr uint64_t kRetryUs = 10000000;         // after a refusal, the other paths for 10 s
 constexpr uint64_t kVideoGoneUs = 500000;       // no decoded picture for this long: no video
@@ -186,6 +187,8 @@ void ScreenCam::run() {
     const bool have_composer = composers_.size() >= 2 && have_jpeg;
     std::unique_ptr<Pipeline> pipe;
     uint64_t failed_until = 0, decoded_failed_until = 0, gen = ~0ull, said_at = 0, tee_seq = 0;
+    uint64_t src_seq = 0, src_at = 0, sent_seq = 0;   // the stride's: pictures counted, the last sent
+    double src_us = 0;                                 // the video's picture period, averaged
     int pipe_w = 0, pipe_h = 0, pipe_sw = 0, pipe_sh = 0;
     uint64_t period_us = 33333, due_us = 0;   // the Decoded path's pace (the PC's rate)
     uvc::Pacer pace;
@@ -251,13 +254,21 @@ void ScreenCam::run() {
             std::shared_ptr<DecodedUnit> du = tee.take(tee_seq, 50);
             if (!du) continue;                 // none yet: looked at again (video gone, PC's choice)
             const uint64_t t = get_time_us();
-            // At most the PC's rate, and only while it takes them: the
-            // pictures between are left out. Each picture is due half a
-            // period early, so 90 fps on a PC's 60 gives it 60 (not 45),
-            // and a slower camera than the PC sends every picture.
+            // Every stride-th picture, counted (not timed): each one sent then
+            // holds the same span of motion (90 fps -> every 3rd, 30 fps even).
+            // Taken whenever the encoder was free, 90 fps gave gaps of 2 and 3
+            // pictures in turn - steady arrivals, jerky motion. The rate: the
+            // PC's, at most what the encoder keeps up with (1080p ~25 ms a JPEG).
+            if (src_seq && tee_seq > src_seq && t > src_at) {
+                const double per = (double)(t - src_at) / (double)(tee_seq - src_seq);
+                src_us = src_us > 0 ? src_us * 0.9 + per * 0.1 : per;
+            }
+            src_seq = tee_seq; src_at = t;
+            const uint64_t want_us = std::max<uint64_t>(period_us, want.h >= 1080 ? 33333 : 16667);
+            const uint64_t every = src_us > 0 ? std::max<uint64_t>(1, (uint64_t)std::lround(want_us / src_us)) : 1;
             int slot = cam.room() ? pipe->free_slot() : -1;
-            if (slot >= 0 && due_us && t + period_us / 2 < due_us) slot = -1;
-            if (slot >= 0) due_us = (!due_us || t > due_us + period_us) ? t + period_us : due_us + period_us;
+            if (slot >= 0 && sent_seq && tee_seq < sent_seq + every && tee_seq + 8 > sent_seq) slot = -1;
+            if (slot >= 0) sent_seq = tee_seq;
             if (slot < 0) {
                 du.reset();
                 tee.done();
@@ -295,9 +306,9 @@ void ScreenCam::run() {
                 pipe->take_counts(&n, &f, &e, &w, &h);
                 if (said_at && (composed || n))
                     std::printf("screen-cam: 5 s: %u composed (%.1f ms each), %u JPEGs %dx%d (%.1f ms each), "
-                                "%u refused, %u left out (above the PC's rate)\n",
+                                "%u refused, %u left out (above the PC's rate), video %.1f fps\n",
                                 composed, composed ? comp_us / 1000.0 / composed : 0.0, n, w, h,
-                                n ? e / 1000.0 / n : 0.0, f, skipped);
+                                n ? e / 1000.0 / n : 0.0, f, skipped, src_us > 0 ? 1e6 / src_us : 0.0);
                 if (f >= 5 && !n) decoded_failed_until = get_time_us() + kRetryUs;
                 said_at = t + 5000000;
                 composed = skipped = 0;

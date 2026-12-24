@@ -67,7 +67,9 @@ void RtpLink::picture_start(uint64_t recv_us, VideoOut::PictureTiming& t) {
     t.enc_us = f.ready_us > f.cap_us && f.ready_us < recv_us ? (uint32_t)(f.ready_us - f.cap_us) : 0;
     t.cap_us = t.frame_cap_us = f.cap_us;
     t.air_enc_us = t.enc_us;
-    // height: VideoOut takes the SPS's; readout and exposure: not sent (0)
+    // height: VideoOut takes the SPS's; the exposure: the camera's shutter
+    // (waybeam's early FRAME); the readout: not sent (0)
+    t.exposure_us = wyvern::AirTimes::instance().exposure_us(recv_us);
     timed_++;
 }
 void RtpLink::picture_done(const VideoOut::PictureDone&) {}

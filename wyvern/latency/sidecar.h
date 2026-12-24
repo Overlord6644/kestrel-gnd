@@ -37,6 +37,7 @@
 
 #define SC_SUB_WANT_PRE 0x01         /* SUBSCRIBE byte 6: early FRAMEs too */
 #define SC_FLAG_PRE     0x20         /* FRAME flag: sent before the picture */
+#define SC_FLAG_SENSOR  0x40         /* FRAME flag: the early one's sensor trailer follows (8 bytes) */
 
 #define SC_FRAME_LEN    52
 #define SC_TIMES_LEN    32
@@ -112,6 +113,8 @@ struct sc_frame {
 	uint32_t ssrc, rtp_ts;
 	uint64_t frame_id, ready_us, capture_us, last_pkt_us;
 	uint16_t seq_first, seq_count;
+	/* SC_FLAG_SENSOR's: the AE's shutter, row 0 to the last row (0: not said) */
+	uint32_t exposure_us, readout_us;
 };
 
 static inline int sc_frame_read(const uint8_t *p, int n, struct sc_frame *f)
@@ -127,6 +130,11 @@ static inline int sc_frame_read(const uint8_t *p, int n, struct sc_frame *f)
 	f->seq_count = sc_get16(p + 34);
 	f->capture_us = sc_get64(p + 36);
 	f->last_pkt_us = sc_get64(p + 44);
+	f->exposure_us = f->readout_us = 0;
+	if ((f->flags & SC_FLAG_SENSOR) && n >= SC_FRAME_LEN + 8) {
+		f->exposure_us = sc_get32(p + SC_FRAME_LEN);
+		f->readout_us = sc_get32(p + SC_FRAME_LEN + 4);
+	}
 	return 0;
 }
 

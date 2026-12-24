@@ -55,6 +55,14 @@ public:
     uint64_t heard() const { return heard_; }
     uint64_t early() const { return early_; }
 
+    // The camera's shutter as its early FRAMEs say it (us, 0: not said, or
+    // not for 3 s): its light is on average half of it older than the
+    // capture, which the figures that end at the screen add.
+    uint32_t exposure_us(uint64_t now_us) const {
+        const uint64_t at = exposure_at_.load();
+        return at && now_us < at + 3000000 ? exposure_.load() : 0;
+    }
+
 private:
     AirTimes() = default;
     void put(const Frame& f);
@@ -68,6 +76,8 @@ private:
     sc_report peer_{};
     uint64_t peer_at_ = 0;
     std::atomic<uint64_t> heard_{0}, early_{0};
+    std::atomic<uint32_t> exposure_{0};
+    std::atomic<uint64_t> exposure_at_{0};
 };
 
 }  // namespace wyvern

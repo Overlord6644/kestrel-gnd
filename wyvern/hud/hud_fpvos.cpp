@@ -4,6 +4,7 @@
 #include "dvr/dvr.hpp"
 #include "hud/osd_detail.hpp"
 #include "wyvern/fpvos/fpvos_ui.h"
+#include "base/ltrace.hpp"
 #include "wyvern/latency/air_times.hpp"
 #include "wyvern/telemetry/craft_feed.hpp"
 
@@ -219,8 +220,11 @@ static void latency_figure(LatencyRing& ring, pthread_mutex_t& lock, FpvosLayer:
         own.median = own.p95 = -1;
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());
-            own.median = ms[ms.size() / 2];
-            own.p95 = ms[std::min(ms.size() - 1, ms.size() * 95 / 100)];
+            // From the light, not the capture: row 0's light is on average
+            // half the shutter older than its capture (the camera's own).
+            const float exp_half_ms = wyvern::AirTimes::instance().exposure_us(ltrace::now_us()) / 2000.0f;
+            own.median = ms[ms.size() / 2] + exp_half_ms;
+            own.p95 = ms[std::min(ms.size() - 1, ms.size() * 95 / 100)] + exp_half_ms;
         }
     }
     auto& air = wyvern::AirTimes::instance();
