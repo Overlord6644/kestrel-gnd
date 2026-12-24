@@ -254,10 +254,12 @@ int main(int argc, char **argv)
     if (g_settings.get(httpd::setting::web_stream))
         WebStream::instance().start(g_settings.get(httpd::setting::web_port));
     // The screen as a USB webcam (started above, before the display): its
-    // pictures the display's own copy of the screen, JPEG on the VEPU, where
-    // the box has both (else the HUD's GPU draws them).
+    // pictures each decoded one with the OSD over it (RGA), JPEG on the VEPU,
+    // where the box has both; else the display's copy, else the HUD's GPU's
+    // (wyvern/screencam/screen_cam.hpp).
     if (dev && dev->has_output())
-        screencam::ScreenCam::instance().start(dev, platform::make_jpeg_encoder());
+        screencam::ScreenCam::instance().start(dev, platform::make_jpeg_encoder(), platform::make_webcam_composer(),
+                                               platform::make_webcam_composer());
 
 
     if (osd) {

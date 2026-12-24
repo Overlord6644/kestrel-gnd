@@ -234,6 +234,7 @@ public:
 
     // What the screen showed, for the screen recorder (screen_tap.hpp).
     ScreenTap tap_;
+    std::atomic<uint32_t> webcam_osd_{0};   // the OSD fb the webcam reads (webcam_screen)
     ScreenTap& tap() override { return tap_; }
     // The screen as the VOP writes it back (the USB webcam's picture).
     display::Writeback wb_;
@@ -293,6 +294,8 @@ public:
     // An OSD fb's DMA-BUF (owned here) and pitch in bytes.
     void register_osd_fb(uint32_t fb_id, int dmabuf_fd, uint32_t stride);
     int  osd_fb_dmabuf(uint32_t fb_id, uint32_t* stride) override;
+    bool webcam_screen(ScreenPair& out) override;
+    void webcam_osd_done() override { webcam_osd_.store(0, std::memory_order_release); }
 
     // osd
     bool wait_for_flip_completion(int timeout_ms = 10);

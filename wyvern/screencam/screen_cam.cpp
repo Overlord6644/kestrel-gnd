@@ -1,14 +1,18 @@
 #include "wyvern/screencam/screen_cam.hpp"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
 #include <pthread.h>
 #include <unistd.h>
 #include <vector>
 
 #include "base/time_util.h"
+#include "display/decoded_tee.hpp"
 #include "display/display.hpp"
 #include "hal/jpeg_encoder.hpp"
+#include "hal/webcam_composer.hpp"
 #include "wyvern/uvc/uvc_out.hpp"
 #include "wyvern/uvc/uvc_proto.hpp"
 
@@ -16,8 +20,9 @@ namespace screencam {
 
 namespace {
 constexpr int kQuality = 80;                    // the VEPU's JPEG
-constexpr int kBuffers = 3;                     // one written, one encoded, one spare
-constexpr uint64_t kRetryUs = 10000000;         // after a refusal, the GPU for 10 s
+constexpr int kBuffers = 3;                     // writeback: one written, one encoded, one spare
+constexpr uint64_t kRetryUs = 10000000;         // after a refusal, the other paths for 10 s
+constexpr uint64_t kVideoGoneUs = 500000;       // no decoded picture for this long: no video
 }
 
 ScreenCam& ScreenCam::instance() {
@@ -25,10 +30,14 @@ ScreenCam& ScreenCam::instance() {
     return c;
 }
 
-void ScreenCam::start(std::shared_ptr<display::Display> dev, std::unique_ptr<hal::JpegEncoder> jpeg) {
+void ScreenCam::start(std::shared_ptr<display::Display> dev, std::unique_ptr<hal::JpegEncoder> jpeg,
+                      std::unique_ptr<hal::WebcamComposer> composer,
+                      std::unique_ptr<hal::WebcamComposer> composer2) {
     if (thread_.joinable()) return;
     dev_ = std::move(dev);
     jpeg_ = std::move(jpeg);
+    composer_ = std::move(composer);
+    composer2_ = std::move(composer2);
     stop_ = false;
     thread_ = std::thread([this] { run(); });
 }
@@ -36,20 +45,132 @@ void ScreenCam::start(std::shared_ptr<display::Display> dev, std::unique_ptr<hal
 void ScreenCam::stop() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
+    composer_.reset();
+    composer2_.reset();
     jpeg_.reset();
     dev_.reset();
 }
 
+namespace {
+
+// The Decoded path in two stages, as two pieces of hardware: RGA composes a
+// picture while the VEPU makes the one before a JPEG - so the rate is the
+// slower one's (the VEPU's: ~11 ms a 720p JPEG), not the two added. Two
+// composers, each with its buffers: one composed into, one encoded.
+class Pipeline {
+public:
+    Pipeline(hal::WebcamComposer* a, hal::WebcamComposer* b, hal::JpegEncoder* jpeg)
+        : jpeg_(jpeg) {
+        slot_[0].composer = a;
+        slot_[1].composer = b;
+        thread_ = std::thread([this] { encode_loop(); });
+    }
+    ~Pipeline() {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        thread_.join();
+    }
+
+    // A slot to compose into (null: both are waiting for the VEPU).
+    int free_slot() {
+        std::lock_guard<std::mutex> lk(m_);
+        for (int i = 0; i < 2; i++)
+            if (slot_[i].state == Free) return i;
+        return -1;
+    }
+    hal::WebcamComposer* composer(int i) { return slot_[i].composer; }
+    // Composed: to the VEPU.
+    void composed(int i, const hal::Nv12Dmabuf& in) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            slot_[i].in = in;
+            slot_[i].state = Full;
+            slot_[i].order = ++order_;
+        }
+        cv_.notify_all();
+    }
+    // Until nothing is waiting for or in the VEPU.
+    void drain() {
+        std::unique_lock<std::mutex> lk(m_);
+        cv_.wait(lk, [this] { return slot_[0].state == Free && slot_[1].state == Free; });
+    }
+    // The counters since the last call.
+    void take_counts(unsigned* encoded, unsigned* failed, uint64_t* enc_us, int* w, int* h) {
+        std::lock_guard<std::mutex> lk(m_);
+        *encoded = encoded_; *failed = failed_; *enc_us = enc_us_; *w = last_w_; *h = last_h_;
+        encoded_ = failed_ = 0;
+        enc_us_ = 0;
+    }
+
+private:
+    enum State { Free, Full, Encoding };
+    struct Slot {
+        hal::WebcamComposer* composer = nullptr;
+        hal::Nv12Dmabuf in;
+        State state = Free;
+        uint64_t order = 0;
+    };
+    void encode_loop() {
+        pthread_setname_np(pthread_self(), "webcam-jpeg");
+        std::vector<uint8_t> out;
+        for (;;) {
+            int i = -1;
+            {
+                std::unique_lock<std::mutex> lk(m_);
+                cv_.wait(lk, [this] { return stop_ || slot_[0].state == Full || slot_[1].state == Full; });
+                if (stop_) return;
+                // the older first
+                for (int k = 0; k < 2; k++)
+                    if (slot_[k].state == Full && (i < 0 || slot_[k].order < slot_[i].order)) i = k;
+                slot_[i].state = Encoding;
+            }
+            const uint64_t t0 = get_time_us();
+            const hal::Nv12Dmabuf in = slot_[i].in;
+            const bool ok = jpeg_->encode(in, kQuality, out);
+            const uint64_t t1 = get_time_us();
+            if (ok) UvcOut::instance().jpeg(out, in.w, in.h);
+            {
+                std::lock_guard<std::mutex> lk(m_);
+                slot_[i].state = Free;
+                if (ok) { encoded_++; enc_us_ += t1 - t0; last_w_ = in.w; last_h_ = in.h; }
+                else failed_++;
+            }
+            cv_.notify_all();
+        }
+    }
+    hal::JpegEncoder* jpeg_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    Slot slot_[2];
+    uint64_t order_ = 0;
+    bool stop_ = false;
+    unsigned encoded_ = 0, failed_ = 0;
+    uint64_t enc_us_ = 0;
+    int last_w_ = 0, last_h_ = 0;
+    std::thread thread_;
+};
+
+}  // namespace
+
 void ScreenCam::run() {
     pthread_setname_np(pthread_self(), "screen-cam");
     UvcOut& cam = UvcOut::instance();
+    DecodedTee& tee = DecodedTee::instance();
     display::Writeback* wb = dev_ ? dev_->writeback() : nullptr;
     const bool have_jpeg = jpeg_ != nullptr;
-    uint64_t failed_until = 0, gen = ~0ull, said_at = 0;
+    hal::WebcamComposer* composer2 = composer2_.get();
+    const bool have_composer = composer_ && composer2 && have_jpeg;
+    std::unique_ptr<Pipeline> pipe;
+    uint64_t failed_until = 0, decoded_failed_until = 0, gen = ~0ull, said_at = 0, tee_seq = 0;
+    int pipe_w = 0, pipe_h = 0, pipe_sw = 0, pipe_sh = 0;
+    uint64_t period_us = 33333, due_us = 0;   // the Decoded path's pace (the PC's rate)
     uvc::Pacer pace;
     std::vector<uint8_t> out;
-    unsigned encoded = 0, failed = 0;
-    uint64_t enc_us = 0;
+    unsigned encoded = 0, failed = 0, composed = 0, comp_failed = 0, skipped = 0;
+    uint64_t enc_us = 0, comp_us = 0;
     Source was = Source::None;
     auto stop_wb = [&] {
         if (wb && wb->running()) {
@@ -57,21 +178,112 @@ void ScreenCam::run() {
             if (jpeg_) jpeg_->forget_buffers();  // their fds may name other memory next time
         }
     };
+    // The Decoded path down: the VEPU done, the composers' buffers freed.
+    auto stop_pipe = [&] {
+        if (!pipe) return;
+        pipe->drain();
+        pipe.reset();
+        composer_->reset();
+        composer2->reset();
+        if (jpeg_) jpeg_->forget_buffers();
+        pipe_w = pipe_h = pipe_sw = pipe_sh = 0;
+    };
     while (!stop_) {
         const UvcOut::Want want = cam.want();
         const uint64_t now = get_time_us();
         const display::Mode screen = dev_ ? dev_->mode() : display::Mode{};
-        const Source src = pick_source(want.on, want.w, want.h, wb != nullptr, have_jpeg, screen.w, screen.h, now,
-                                       failed_until);
+        // Decoded pictures are kept for us only while the PC watches.
+        tee.set_wanted(have_composer && want.on);
+        const uint64_t last_pic = tee.last_us();
+        const bool video = last_pic && now - last_pic < kVideoGoneUs;
+        const Source src = pick_source(want.on, want.w, want.h,
+                                       have_composer && video && now >= decoded_failed_until,
+                                       wb != nullptr, have_jpeg, screen.w, screen.h, now, failed_until);
         if (src != was) {
-            std::printf("screen-cam: %s\n", src == Source::Writeback ? "the display's copy, JPEG on the VEPU"
-                                          : src == Source::Gpu ? "the GPU's picture, JPEG on the CPU" : "idle");
+            std::printf("screen-cam: %s\n",
+                        src == Source::Decoded     ? "the decoded picture and the OSD, by RGA, JPEG on the VEPU"
+                        : src == Source::Writeback ? "the display's copy, JPEG on the VEPU"
+                        : src == Source::Gpu       ? "the GPU's picture, JPEG on the CPU"
+                                                   : "idle");
             was = src;
+            gen = ~0ull;   // the PC's choice taken again by the new path
         }
         cam.set_gpu(src == Source::Gpu);
+        if (src != Source::Decoded) stop_pipe();
+        if (src != Source::Writeback) stop_wb();
+
+        if (src == Source::Decoded) {
+            if (gen != want.gen) {
+                gen = want.gen;
+                period_us = want.interval ? want.interval / 10 : 33333;
+                due_us = 0;
+            }
+            // A new frame size or screen: buffers made again for it.
+            if (pipe && (pipe_w != want.w || pipe_h != want.h || pipe_sw != screen.w || pipe_sh != screen.h))
+                stop_pipe();
+            if (!pipe) {
+                pipe.reset(new Pipeline(composer_.get(), composer2, jpeg_.get()));
+                pipe_w = want.w; pipe_h = want.h; pipe_sw = screen.w; pipe_sh = screen.h;
+            }
+            std::shared_ptr<DecodedUnit> du = tee.take(tee_seq, 50);
+            if (!du) continue;                 // none yet: looked at again (video gone, PC's choice)
+            const uint64_t t = get_time_us();
+            // At most the PC's rate, and only while it takes them: the
+            // pictures between are left out. Each picture is due half a
+            // period early, so 90 fps on a PC's 60 gives it 60 (not 45),
+            // and a slower camera than the PC sends every picture.
+            int slot = cam.room() ? pipe->free_slot() : -1;
+            if (slot >= 0 && due_us && t + period_us / 2 < due_us) slot = -1;
+            if (slot >= 0) due_us = (!due_us || t > due_us + period_us) ? t + period_us : due_us + period_us;
+            if (slot < 0) {
+                du.reset();
+                tee.done();
+                skipped++;
+                continue;
+            }
+            ScreenPair p;
+            dev_->webcam_screen(p);
+            p.video = du;
+            uint32_t stride = 0;
+            const int osd_fd = p.osd_fb ? dev_->osd_fb_dmabuf(p.osd_fb, &stride) : -1;
+            hal::Nv12Dmabuf in;
+            uint32_t us = 0;
+            const bool ok = pipe->composer(slot)->compose(p, osd_fd, stride, screen.w, screen.h, want.w, want.h,
+                                                          in, &us);
+            // The picture back to the decoder, the OSD fb to the HUD.
+            p.video.reset();
+            du.reset();
+            tee.done();
+            dev_->webcam_osd_done();
+            if (ok) {
+                composed++;
+                comp_us += us;
+                pipe->composed(slot, in);
+            } else if (++comp_failed >= 5) {
+                std::printf("screen-cam: RGA refused %u pictures: the other paths for a while\n", comp_failed);
+                comp_failed = 0;
+                decoded_failed_until = get_time_us() + kRetryUs;
+            }
+            if (t >= said_at) {
+                unsigned n = 0, f = 0;
+                uint64_t e = 0;
+                int w = 0, h = 0;
+                pipe->take_counts(&n, &f, &e, &w, &h);
+                if (said_at && (composed || n))
+                    std::printf("screen-cam: 5 s: %u composed (%.1f ms each), %u JPEGs %dx%d (%.1f ms each), "
+                                "%u refused, %u left out (above the PC's rate)\n",
+                                composed, composed ? comp_us / 1000.0 / composed : 0.0, n, w, h,
+                                n ? e / 1000.0 / n : 0.0, f, skipped);
+                if (f >= 5 && !n) decoded_failed_until = get_time_us() + kRetryUs;
+                said_at = t + 5000000;
+                composed = skipped = 0;
+                comp_us = 0;
+            }
+            continue;
+        }
+
         if (src != Source::Writeback) {
-            stop_wb();
-            cam.wait_change(want.gen, src == Source::Gpu ? 500 : 1000);
+            cam.wait_change(want.gen, src == Source::Gpu ? 200 : 1000);
             continue;
         }
         if (gen != want.gen) {
@@ -123,6 +335,8 @@ void ScreenCam::run() {
             enc_us = 0;
         }
     }
+    tee.set_wanted(false);
+    stop_pipe();
     stop_wb();
     cam.set_gpu(false);
 }

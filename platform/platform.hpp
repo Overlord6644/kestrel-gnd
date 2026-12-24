@@ -21,6 +21,7 @@
 #include "hal/jpeg_encoder.hpp"
 #include "hal/screen_out.hpp"
 #include "hal/strip_joiner.hpp"
+#include "hal/webcam_composer.hpp"
 #include "hal/vdec.hpp"
 #include "render/canvas.hpp"
 
@@ -101,5 +102,8 @@ std::unique_ptr<hal::ScreenCompositor> make_screen_compositor();
 // JPEG from an NV12 DMA-BUF (the USB webcam's, screencam/): null where the
 // box has no hardware for it.
 std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder();
+// The webcam's picture from the decoded video and the OSD (screencam/, as
+// the Caddx VRX Pro makes its own): null where the box has no RGA for it.
+std::unique_ptr<hal::WebcamComposer> make_webcam_composer();
 
 }  // namespace platform

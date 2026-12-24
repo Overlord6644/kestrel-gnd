@@ -5,6 +5,7 @@
 #include "hal/rockchip/mpp_jpeg.hpp"
 #include "hal/rockchip/rga_compositor.hpp"
 #include "hal/rockchip/rga_strips.hpp"
+#include "hal/rockchip/rga_webcam.hpp"
 #include "hal/rockchip/vdec_rk.hpp"
 #include "kestrel_gnd_features.h"
 #include "platform/box.hpp"
@@ -63,6 +64,13 @@ std::unique_ptr<hal::ScreenCompositor> make_screen_compositor() {
 
 std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder() {
     return std::unique_ptr<hal::JpegEncoder>(new MppJpegEncoder());
+}
+
+std::unique_ptr<hal::WebcamComposer> make_webcam_composer() {
+#if KESTREL_SCREEN_ENC
+    if (RgaCompositor::available()) return std::unique_ptr<hal::WebcamComposer>(new RgaWebcam());
+#endif
+    return nullptr;
 }
 
 }  // namespace platform

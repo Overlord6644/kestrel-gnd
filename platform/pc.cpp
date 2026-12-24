@@ -47,4 +47,6 @@ std::unique_ptr<hal::ScreenCompositor> make_screen_compositor() {
 
 std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder() { return nullptr; }
 
+std::unique_ptr<hal::WebcamComposer> make_webcam_composer() { return nullptr; }
+
 }  // namespace platform

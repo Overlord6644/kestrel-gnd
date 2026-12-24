@@ -16,6 +16,7 @@
 #include "display/refresh_sync.hpp"
 
 class ScreenTap;
+struct ScreenPair;
 namespace display { class Writeback; }
 
 // Render cadence: measured from hardware flip-completion timestamps, so it captures
@@ -178,6 +179,14 @@ public:
     // The screen copied by the display controller (display/writeback.hpp),
     // null where there is none.
     virtual display::Writeback* writeback() { return nullptr; }
+
+    // ---- the USB webcam (wyvern/screencam/screen_cam.cpp) ------------------------
+    // What the screen shows now, for the webcam's own copy of it: the OSD's
+    // fb (0: none) and the video plane's rectangles, into out (its picture
+    // left alone). That fb is then kept from being drawn into until
+    // webcam_osd_done(). False where there is no such screen.
+    virtual bool webcam_screen(ScreenPair& out) { (void)out; return false; }
+    virtual void webcam_osd_done() {}
 
     // ---- shutting down ---------------------------------------------------------
     virtual void cond_signal() = 0;                 // wakes whoever waits on a flip, as the app stops

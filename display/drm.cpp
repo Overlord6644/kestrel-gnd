@@ -12,6 +12,7 @@
 
 #include "hal/analog_view.hpp"
 #include "display/drm.hpp"
+#include "display/decoded_tee.hpp"
 #include "display/kms/std_modes.h"
 #include "display/kms/edid_caps.h"
 #include "display/screen_profile.hpp"
@@ -820,9 +821,9 @@ bool DrmDevice::osd_fb_in_use(uint32_t fb_id) {
     bool used = fb_id == pending_osd_fb_id || fb_id == current_osd_fb_id ||
                 fb_id == inflight_osd_fb_id || fb_id == onscreen_osd_fb_id;
     pthread_mutex_unlock(&osd_mutex);
-    // The screen recorder reading it (RGA): drawing into it now would tear
-    // the recorded frame.
-    return used || tap_.holds_osd(fb_id);
+    // The screen recorder or the webcam reading it (RGA): drawing into it
+    // now would tear their frame.
+    return used || tap_.holds_osd(fb_id) || fb_id == webcam_osd_.load(std::memory_order_acquire);
 }
 
 void DrmDevice::register_osd_fb(uint32_t fb_id, int dmabuf_fd, uint32_t stride) {
@@ -1056,6 +1057,19 @@ void DrmDevice::start_screen_tap() {
     tap_.set_recording(true, &seed);
 }
 
+bool DrmDevice::webcam_screen(ScreenPair& out) {
+    pthread_mutex_lock(&osd_mutex);
+    // Taken while it is on screen (in use, not drawn into), so it stays whole.
+    out.osd_fb = onscreen_osd_fb_id ? onscreen_osd_fb_id : current_osd_fb_id;
+    out.osd_gen = current_osd_gen_;
+    webcam_osd_.store(out.osd_fb, std::memory_order_release);
+    pthread_mutex_unlock(&osd_mutex);
+    std::lock_guard<std::mutex> lk(shown_m_);
+    out.vx = vrect_x_; out.vy = vrect_y_; out.vw = vrect_w_; out.vh = vrect_h_;
+    out.sx = vsrc_x_; out.sy = vsrc_y_; out.sw = vsrc_w_; out.sh = vsrc_h_;
+    return true;
+}
+
 std::shared_ptr<DecodedUnit> DrmDevice::shown_picture() {
     std::lock_guard<std::mutex> lk(shown_m_);
     return last_shown_;
@@ -1069,6 +1083,7 @@ void DrmDevice::drop_screen_pictures() {
     }
     drop.reset();
     tap_.drop_pictures();
+    DecodedTee::instance().drop();   // the webcam's (display/decoded_tee.hpp)
 }
 
 bool DrmDevice::last_vblank(uint64_t *ts_us, uint32_t *seq) {

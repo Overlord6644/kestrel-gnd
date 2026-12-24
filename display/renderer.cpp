@@ -7,6 +7,7 @@ extern "C"{
 #include <iomanip>
 
 #include "display/renderer.hpp"
+#include "display/decoded_tee.hpp"
 #include "display/race_next.hpp"
 #include "display/rows_race.hpp"
 #include "display/settings.hpp"
@@ -439,6 +440,7 @@ void Renderer::cleanup_display_buffer(DisplayBufferInfo& buffer_info) {
 }
 
 void Renderer::queue_frame(std::shared_ptr<DecodedUnit> du) {
+    DecodedTee::instance().offer(du);   // the USB webcam's copy, while it wants one
     if (!du->early) {
         pictures_in_.fetch_add(1, std::memory_order_relaxed);
         pictures_total_.fetch_add(1, std::memory_order_relaxed);
