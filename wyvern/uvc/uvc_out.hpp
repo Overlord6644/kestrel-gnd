@@ -1,11 +1,13 @@
 #pragma once
-// The VRX's screen as a USB webcam: the UVC function of the USB gadget
-// (gnd/usb/uvc_function.sh in wyvern) answered here, and fed MJPEG. Any
+// The VRX's screen as a USB webcam, fed MJPEG. The UVC function of the USB
+// gadget (gnd/usb/uvc_function.sh in wyvern) is held and answered by uvcd
+// (gnd/uvcd/uvcd.c there), which this hands its pictures over a local socket
+// (wyvern/uvc/uvcd_proto.h). Any
 // camera app on the PC shows the screen - video and HUD - with no capture
 // card, no restream, no pcpilot.
 //
-// The PC picks a frame and a rate (its PROBE/COMMIT, wyvern/uvc/uvc_proto.hpp);
-// want() says which. The pictures come from one of two places:
+// The PC picks a frame and a rate (its PROBE/COMMIT, answered by uvcd);
+// want() says which, as uvcd tells it. The pictures come from one of two places:
 //   - the display controller's copy of the screen, JPEG on the VEPU
 //     (wyvern/screencam/screen_cam.cpp: display/writeback.hpp + hal/jpeg_encoder.hpp),
 //     as Caddx's stock VRX Pro does it, at up to the screen's own rate;
@@ -15,9 +17,8 @@
 // room() says whether a picture now would be sent: none is made for a PC
 // that is not reading.
 //
-// While this holds the function's V4L2 node open the kernel keeps the gadget
-// connected; with nobody holding it the whole gadget - the USB network too -
-// is off. S99wyvern restarts kestrel when it ends (kestrel-loop.sh).
+// kestrel stopping, crashing or waiting for a screen no longer touches the
+// PC's USB link: uvcd keeps holding the webcam and sends grey meanwhile.
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -35,8 +36,8 @@ public:
     };
 
     static UvcOut& instance();
-    // Looks for the gadget's UVC node now and then, on a thread of its own:
-    // the gadget comes and goes with the PC.
+    // Looks for uvcd's socket now and then, on a thread of its own: there
+    // only where the webcam is in the gadget.
     void start();
     void stop();
 
