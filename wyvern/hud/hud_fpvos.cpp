@@ -197,13 +197,22 @@ static void latency_figure(LatencyRing& ring, pthread_mutex_t& lock, FpvosLayer:
         ring.copy_to(v, 240);
         pthread_mutex_unlock(&lock);
         std::vector<float> ms;
+        int no_air = 0, old = 0;
         for (const auto& e : v) {
+            if (!e.air) no_air++;
+            else if (!e.t_us || e.t_us + 1000000 < now) old++;
             if (!e.air || !e.t_us || e.t_us + 1000000 < now) continue;
             float t = e.processing_ms + e.net_ms + e.dec_ms + e.disp_ms;
             if (e.nslices >= 1) t = *std::max_element(e.slice_ms, e.slice_ms + e.nslices);
             if (t > 0) ms.push_back(t);
         }
         own.n = (int)ms.size();
+        static uint64_t told = 0;
+        if (now - told >= 5000000) {   // the figure's inputs, in the log every 5 s
+            told = now;
+            printf("fpvos: latency from %zu of the ring's last %zu (no air part %d, older than 1 s %d)\n",
+                   ms.size(), v.size(), no_air, old);
+        }
         own.median = own.p95 = -1;
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());

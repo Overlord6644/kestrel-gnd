@@ -307,14 +307,16 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             const float usize = canopy::figure_unit_size(big, fig.unit);
             const auto alert_rgb = darkened(theme_alert_color(fig.alert, th.text), fig.blink ? 0.22f : 1.0f);
             const float* rgb = fig.alert ? alert_rgb.data() : th.text;
-            const float va = fig.alert ? a : a * (big ? 1.0f : 0.82f), ua = fig.alert ? a : a * 0.72f;
+            // The unit quiet, whatever the alert: that colours the value alone
+            // (every reading of the blades written alike: ui/canopy_slots.hpp).
+            const float va = fig.alert ? a : a * (big ? 1.0f : 0.82f), ua = a;
             if (left) {
                 text_.panel(layer, fig.value, true, x, baseline(vsize), vsize, false, rgb, va);
                 x += digits_width(fig.value, vsize);
-                text_.panel(layer, fig.unit, true, x, baseline(usize), usize, false, rgb, ua);
+                text_.panel(layer, fig.unit, true, x, baseline(usize), usize, false, th.quiet, ua);
                 x += text_.design_advance(fig.unit, usize);
             } else {
-                text_.panel(layer, fig.unit, false, x, baseline(usize), usize, true, rgb, ua);
+                text_.panel(layer, fig.unit, false, x, baseline(usize), usize, true, th.quiet, ua);
                 x += text_.design_advance(fig.unit, usize);
                 text_.panel(layer, fig.value, false, x, baseline(vsize), vsize, true, rgb, va);
                 x += digits_width(fig.value, vsize);
@@ -429,7 +431,11 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     // track's lit segments dimmed: the unlit ones keep their faint 0.12.
     {
         float label_width = 0;
-        for (const auto& t : c.tracks) if (t.shown) label_width = std::max(label_width, text_.design_advance(t.label, canopy::kTextLabel));
+        const float space = text_.design_advance(" ", canopy::kTextLabel);
+        auto name_width = [&](const canopy::Track& t) {
+            return text_.design_advance(t.label, canopy::kTextLabel) + (t.value.empty() ? 0.0f : space + text_.design_advance(t.value, canopy::kTextLabel));
+        };
+        for (const auto& t : c.tracks) if (t.shown) label_width = std::max(label_width, name_width(t));
         const float start = 14 + label_width + 12;
         for (int i = 0; i < canopy::kTracks; ++i) {
             const auto& t = c.tracks[i];
@@ -439,8 +445,22 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             const float* track_rgb = t.alert ? theme_alert_color(t.alert, th.data) : alert_color(t.link_alert, data ? th.data : th.accent);
             const auto label_rgb = darkened(t.alert ? theme_alert_color(t.alert, th.text) : alert_color(t.link_alert, data ? th.text : th.accent), k);
             const float a = alpha_of(t.stale);
-            text_.panel(layer, t.label, left, 14, i == 0 ? 527 : 537, canopy::kTextLabel, !left, label_rgb.data(), a);
-            track(layer, left, start, 271, i == 0 ? 525 : 534, i == 0 ? 9 : 4, t.segments, t.level, track_rgb, a, p.block, k);
+            const float ly = i == 0 ? 527 : 537;
+            if (t.value.empty()) {
+                text_.panel(layer, t.label, left, 14, ly, canopy::kTextLabel, !left, label_rgb.data(), a);
+            } else {
+                // its name quiet (or in the warning's colour), its reading in the text colour
+                const bool warned = t.alert || t.link_alert;
+                const float* name_rgb = warned ? label_rgb.data() : th.quiet;
+                const auto value_rgb = darkened(t.alert ? theme_alert_color(t.alert, th.text) : alert_color(t.link_alert, th.text), k);
+                // read left to right on both blades: on the right one the reading is at the edge
+                const float lw = text_.design_advance(t.label, canopy::kTextLabel) + space;
+                const float vw = text_.design_advance(t.value, canopy::kTextLabel) + space;
+                text_.panel(layer, t.label, left, left ? 14 : 14 + vw, ly, canopy::kTextLabel, !left, name_rgb, a);
+                text_.panel(layer, t.value, left, left ? 14 + lw : 14, ly, canopy::kTextLabel, !left, value_rgb.data(), a);
+            }
+            const float th_rows = t.height ? float(t.height) : (i == 0 ? 9.0f : 4.0f);
+            track(layer, left, start, 271, i == 0 ? 525 : 534, th_rows, t.segments, t.level, track_rgb, a, p.block, k);
         }
     }
     if (!p.state.empty()) {
@@ -573,15 +593,22 @@ void HudView::panel(lv_layer_t* layer, bool left) {
         const auto& r = c.rows[i];
         if (!r.shown) continue;
         const float y = i == 0 ? 560 : 584;
-        struct Piece { std::string text; std::array<float, 3> rgb; float gap; bool icon; };
+        struct Piece { std::string text, unit; std::array<float, 3> rgb; float gap; bool icon; };
         std::vector<Piece> pieces;
         for (const auto& part : r.parts) {
             const float g = pieces.empty() ? 0.0f : igap * part.gap / 10.0f;
-            if (part.kind == canopy::RowPart::Kind::Icon) pieces.push_back({glyph(part.icon), darkened(th.text, 1), g, true});
-            else if (part.kind == canopy::RowPart::Kind::Bullet) pieces.push_back({part.text, darkened(th.text, 0.68f), g, false});
-            else pieces.push_back({part.text, darkened(alert_color(part.alert, th.text), 1), g, false});
+            if (part.kind == canopy::RowPart::Kind::Icon) pieces.push_back({glyph(part.icon), "", darkened(th.text, 1), g, true});
+            else if (part.kind == canopy::RowPart::Kind::Bullet) pieces.push_back({part.text, "", darkened(th.text, 0.68f), g, false});
+            else pieces.push_back({part.text, part.unit, part.text == "--" ? std::array<float, 3>{kNoValue[0], kNoValue[1], kNoValue[2]}
+                                                                           : darkened(alert_color(part.alert, th.text), 1), g, false});
         }
-        auto width = [&](const Piece& piece) { return piece.icon ? icon_slot : text_.design_advance(piece.text, canopy::kTextRow); };
+        // A unit's size and its line: a step under the value, on the value's baseline.
+        constexpr float usize = canopy::kTextRowUnit;
+        const float uy = -(canopy::kTextRow - usize) * scale_ * 0.25f / frame.U;   // as baseline() sets a figure's unit
+        auto text_w = [&](const Piece& piece) { return text_.design_advance(piece.text, canopy::kTextRow); };
+        auto width = [&](const Piece& piece) {
+            return piece.icon ? icon_slot : text_w(piece) + (piece.unit.empty() ? 0.0f : text_.design_advance(piece.unit, usize));
+        };
         float x = 14;
         if (r.icon != canopy::RowIcon::None) {
             text_.panel(layer, glyph(r.icon), left, x, y, canopy::kTextRow, !left, th.text, row_alpha);
@@ -591,11 +618,18 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             for (const auto& piece : pieces) {
                 x += piece.gap;
                 text_.panel(layer, piece.text, true, x, y, canopy::kTextRow, false, piece.rgb.data(), row_alpha);
+                if (!piece.unit.empty())
+                    text_.panel(layer, piece.unit, true, x + text_w(piece), y + uy, usize, false, th.quiet, row_alpha);
                 x += width(piece);
             }
         else
             for (auto it = pieces.rbegin(); it != pieces.rend(); ++it) {
-                text_.panel(layer, it->text, false, x, y, canopy::kTextRow, true, it->rgb.data(), row_alpha);
+                float ux = x;
+                if (!it->unit.empty()) {
+                    text_.panel(layer, it->unit, false, x, y + uy, usize, true, th.quiet, row_alpha);
+                    ux += text_.design_advance(it->unit, usize);
+                }
+                text_.panel(layer, it->text, false, ux, y, canopy::kTextRow, true, it->rgb.data(), row_alpha);
                 x += width(*it) + it->gap;
             }
     }

@@ -76,10 +76,11 @@ bool PanelContent::operator==(const PanelContent& o) const {
     auto trk = [](const Track& a, const Track& b) {
         return a.shown == b.shown && a.label == b.label && a.level == b.level && a.segments == b.segments &&
                a.color == b.color && a.alert == b.alert && a.link_alert == b.link_alert && a.blink == b.blink &&
-               a.stale == b.stale;
+               a.stale == b.stale && a.value == b.value && a.height == b.height;
     };
     auto part = [](const RowPart& a, const RowPart& b) {
-        return a.kind == b.kind && a.text == b.text && a.icon == b.icon && a.alert == b.alert && a.gap == b.gap;
+        return a.kind == b.kind && a.text == b.text && a.icon == b.icon && a.alert == b.alert && a.gap == b.gap &&
+               a.unit == b.unit;
     };
     auto rw = [&](const Row& a, const Row& b) {
         return a.shown == b.shown && a.icon == b.icon && a.parts.size() == b.parts.size() &&
@@ -93,7 +94,7 @@ bool PanelContent::operator==(const PanelContent& o) const {
 
 std::string row_text(const Row& r) {
     std::string out;
-    for (const auto& p : r.parts) out += p.text;
+    for (const auto& p : r.parts) out += part_text(p);
     return out;
 }
 

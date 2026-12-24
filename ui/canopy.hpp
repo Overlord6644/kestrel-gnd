@@ -37,6 +37,7 @@ constexpr float kTextBig   = 0.185f;   // 46px headline
 constexpr float kTextUnit  = 0.082f;   // 19-20px unit / secondary figure
 constexpr float kTextSmall = 0.055f;   // 13px unit suffix
 constexpr float kTextRow   = 0.058f;   // 13px detail rows
+constexpr float kTextRowUnit = 0.046f; // 10px a row value's unit ("mAh", "°C SOC"), quiet
 constexpr float kTextLabel = 0.040f;   // 9px track names
 // The flight timer and the ARMED/DISARMED word share the top rail's gap.
 // Sized between the headline voltage and the current beside it: the timer

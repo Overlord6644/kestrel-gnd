@@ -37,6 +37,19 @@ public:
     void text(const char* s, float x, float y, float size, int align, const float* rgb, float alpha = 1.0f) {
         words_.push_back({s, x, y, size, align, rgb, alpha});
     }
+    // A text's width in plane px at that size.
+    float width(const char* s, float size) const { return c_.text_width(s, size * 1.35f * k_) / k_; }
+    // A reading as every reading of the HUD is written (ui/canopy_slots.hpp):
+    // the value, then its unit against it, a step smaller and quiet whatever
+    // colour the value has; both on the value's baseline. align as text().
+    void reading(const char* value, const char* unit, float x, float y, float size, int align, const float* rgb,
+                 float alpha = 1.0f) {
+        const float us = size * kUnitScale, wv = width(value, size), wu = width(unit, us);
+        const float left = align < 0 ? x : align > 0 ? x - wv - wu : x - (wv + wu) * 0.5f;
+        text(value, left, y, size, -1, rgb, alpha);
+        text(unit, left + wv, y + (size - us) * 0.5f, us, -1, l_.text, alpha * kQuiet);
+    }
+    static constexpr float kUnitScale = 0.72f, kQuiet = 0.6f;
     void flush() {
         std::vector<float> over;
         over.swap(v_);
@@ -187,7 +200,7 @@ void tape(Pen& pen, const Look& l, float side, float value, float span, float st
     snprintf(t, sizeof(t), "%.0f", std::fabs(value) < 0.5f ? 0.0f : value);
     pen.triangle({x + side * 4, 0}, {x + side * 15, -8}, {x + side * 15, 8}, l.accent, 1);
     pen.text(t, x + side * 26, 0, 40, side < 0 ? 1 : -1, l.text);
-    pen.text(unit, x + side * 26, 36, 16, side < 0 ? 1 : -1, l.text, 0.85f);
+    pen.text(unit, x + side * 26, 36, 16, side < 0 ? 1 : -1, l.text, Pen::kQuiet);
 }
 
 // The ring map: a disc lying on the ground ahead of the pilot, heading up, at the
@@ -398,13 +411,26 @@ void draw(render::Canvas& canvas, const craft_view& v, int64_t now, const Look& 
     if (heading && located) ring(pen, canvas, v, now, l, home, metres, degrees, l.ring_m > 0 ? l.ring_m : ring_metres(v, now), located);
     else if (heading) compass_strip(pen, v, l);
     if (view_fresh(v.speed_at, now)) tape(pen, l, -1, v.speed * 3.6f, 40, 5, "km/h");
-    {   // the G meter, always there: "-- G" while the load is not known
+    {   // the G meter, always there: "-- G" while the load is not known; under
+        // it the most of this flight (since the craft armed), each in the
+        // colour its load has: amber from 3 G, red from 4 G
+        static float most = 0;
+        static int was_armed = 0;
+        const bool armed = view_fresh(v.armed_at, now) && v.armed;
+        if (armed && !was_armed) most = 0;
+        was_armed = armed;
         const bool known = view_fresh(v.craft_at, now) && std::isfinite(v.g);
-        char t[16];
-        if (known) snprintf(t, sizeof(t), "%.1f G", v.g);
-        else snprintf(t, sizeof(t), "-- G");
         const float g = known ? std::fabs(v.g) : 0;
-        pen.text(t, -kTapeX - 26, kUnderTape, 26, 1, g >= 4 ? l.crit : g >= 3 ? l.warn : l.text, known ? 1.0f : 0.6f);
+        if (known) most = std::max(most, g);
+        auto load = [&](float x) { return x >= 4 ? l.crit : x >= 3 ? l.warn : l.text; };
+        char t[16];
+        if (known) snprintf(t, sizeof(t), "%.1f", v.g);
+        else snprintf(t, sizeof(t), "--");
+        pen.reading(t, " G", -kTapeX - 26, kUnderTape, 26, 1, load(g), known ? 1.0f : 0.6f);
+        if (most > 0) {
+            snprintf(t, sizeof(t), "%.1f", most);
+            pen.reading(t, " G MAX", -kTapeX - 26, kUnderTape + 30, 20, 1, load(most));
+        }
     }
     {   // each motor's rpm, in thousands, set out as the quad is seen from above:
         // Betaflight's order, 1 rear right, 2 front right, 3 rear left, 4 front left;
@@ -418,20 +444,20 @@ void draw(render::Canvas& canvas, const craft_view& v, int64_t now, const Look& 
             const int order[4] = {3, 1, 2, 0};   // FL FR / RL RR
             for (int j = 0; j < 4; j++)
                 pen.text(k(order[j]), x - (j % 2 ? 0 : 58), y + 24 * (j / 2), 20, 1, v.motor_rpm[order[j]] ? l.text : l.crit);
-            pen.text("kRPM", x - 120, y + 12, 15, 1, l.text, 0.6f);
+            pen.text("kRPM", x - 120, y + 12, 15, 1, l.text, Pen::kQuiet);
         } else if (known) {
-            snprintf(t, sizeof(t), "%.1f kRPM", v.motor_rpm[0] / 1000.0f);
-            pen.text(t, x, y + 12, 20, 1, l.text);
-        } else pen.text("-- kRPM", x, y + 12, 20, 1, l.text, 0.6f);
+            snprintf(t, sizeof(t), "%.1f", v.motor_rpm[0] / 1000.0f);
+            pen.reading(t, " kRPM", x, y + 12, 20, 1, l.text);
+        } else pen.reading("--", " kRPM", x, y + 12, 20, 1, l.text, 0.6f);
     }
     if (view_fresh(v.altitude_at, now)) tape(pen, l, 1, v.altitude, 60, 10, "m");
     if (view_fresh(v.climb_at, now)) {
         char t[16];
         const float x = kTapeX + 26, up = v.climb >= 0 ? -1.0f : 1.0f;
-        snprintf(t, sizeof(t), "%.1f m/s", std::fabs(v.climb));
+        snprintf(t, sizeof(t), "%.1f", std::fabs(v.climb));
         if (std::fabs(v.climb) >= 0.25f)
             pen.triangle({x + 7, kUnderTape + up * 9}, {x, kUnderTape - up * 5}, {x + 14, kUnderTape - up * 5}, l.accent, 1);
-        pen.text(t, x + 22, kUnderTape, 26, -1, l.text);
+        pen.reading(t, " m/s", x + 22, kUnderTape, 26, -1, l.text);
     }
     warnings(pen, v, now, l);
     pen.flush();

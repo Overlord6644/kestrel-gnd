@@ -75,7 +75,7 @@ void write_content(Writer& w, const canopy::PanelContent& c) {
         // cost the renderer a whole HUD drawn and compared, ~30 ms, 30-50 a second.
         const float level = std::clamp(t.level, 0.0f, 1.0f);
         const int lit = t.segments > 0 ? std::clamp(int(level * t.segments + 0.5f), 0, t.segments) : 0;
-        w.flag(t.shown); w.text(t.label); w.fraction(t.segments > 0 ? float(lit) / float(t.segments) : level);
+        w.flag(t.shown); w.text(canopy::track_text(t)); w.fraction(t.segments > 0 ? float(lit) / float(t.segments) : level);
         small(t.segments, 40); small(int(t.color), 1); small(t.alert, 2); small(t.link_alert, 2);
         w.flag(t.blink); w.flag(t.stale);
     }
@@ -83,7 +83,7 @@ void write_content(Writer& w, const canopy::PanelContent& c) {
         if (r.parts.size() > 8) throw std::runtime_error("Too many HUD row parts");
         w.flag(r.shown); small(int(r.icon), 3); w.u(r.parts.size(), 1);
         for (const auto& part : r.parts) {
-            small(int(part.kind), 2); w.text(part.text); small(int(part.icon), 3);
+            small(int(part.kind), 2); w.text(canopy::part_text(part)); small(int(part.icon), 3);
             small(part.alert, 2); w.u(part.gap, 1);
         }
     }

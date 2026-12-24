@@ -81,15 +81,23 @@ struct Ui {
 };
 std::unique_ptr<Ui> g;
 
-// The goggles row's latency: "24ms", "PC 41ms" (measured by the PC that shows
+// One reading of a row: its value, what it is counted in, its warning.
+// Every reading of the blades is written the same way (the value in the text
+// colour, or the warning's; its unit after it, a step smaller and quiet):
+//   a unit symbol against the value    "5" "mAh", "72" "°C SOC", "28" "ms"
+//   a word after a count, spaced       "17" " SAT", "4" " MCS"
+//   "--" for a value not known, its unit still said
+struct Cell { std::string value, unit; int alert = 0; };
+
+// The goggles row's latency: "24ms", "41ms PC" (measured by the PC that shows
 // this VRX's output), amber when the clocks behind it are in doubt, "--ms"
 // when there is none: never a guess.
-std::pair<std::string, int> latency_cell(const Ui& u, bool pictures, uint64_t now) {
+Cell latency_cell(const Ui& u, bool pictures, uint64_t now) {
     if (!pictures || u.lat_quality <= 0 || u.lat_ms <= 0 || !u.lat_at || now - u.lat_at > 2000000)
-        return {"--ms", 0};
+        return {"--", "ms"};
     char b[32];
-    snprintf(b, sizeof(b), "%s%s%.0fms", u.lat_label.c_str(), u.lat_label.empty() ? "" : " ", u.lat_ms);
-    return {b, u.lat_quality == 1 ? 1 : 0};
+    snprintf(b, sizeof(b), "%.0f", u.lat_ms);
+    return {b, u.lat_label.empty() ? "ms" : "ms " + u.lat_label, u.lat_quality == 1 ? 1 : 0};
 }
 
 std::string joined(const std::vector<std::string>& parts) {
@@ -120,7 +128,7 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     // fpvOS writes its own rows: the value first, its unit against it ("45C",
     // "25mW", "12ms"), a word after a count ("17 SAT"); "--" for the value
     // not known.
-    auto row = [](canopy::RowIcon icon, std::vector<std::pair<std::string, int>> parts) {
+    auto row = [](canopy::RowIcon icon, std::vector<Cell> parts) {
         canopy::Row r;
         r.shown = true;
         r.icon = icon;
@@ -133,38 +141,57 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
                 r.parts.push_back(bullet);
             }
             canopy::RowPart p;
-            p.text = parts[i].first;
-            p.alert = parts[i].second;
+            p.text = parts[i].value;
+            p.unit = parts[i].unit;
+            p.alert = parts[i].alert;
             p.gap = i ? 10 : 0;
             r.parts.push_back(p);
         }
         return r;
     };
-    auto track = [](std::string label, bool known, float level, int alert) {
+    auto track = [](std::string label, std::string value, bool known, float level, int alert) {
         canopy::Track k;
         k.shown = true;
         k.label = std::move(label);
+        k.value = std::move(value);
         k.level = known ? std::clamp(level, 0.0f, 1.0f) : 0;
         k.segments = canopy::kSegmentsMain;
         k.alert = alert;
         k.stale = !known;
         return k;
     };
-    // left, the craft: fpvOS's pack figures (volts, amps) stay; the RC link
-    // (ELRS, as the flight controller reports it) as the track; the pack used
-    // and the satellites, then the camera's own state
+    // left, the craft: fpvOS's pack figures (volts, amps) stay, the RC link
+    // after them (the receiver's signal as the flight controller reports it,
+    // amber under 40 %, red under 20 %); the tracks the pack (what is left,
+    // or the cell) and its sag, each with its reading; the pack used and the
+    // satellites, then the camera's own state
     const bool rc = view_fresh(v.rc_at, t) && v.rc_signal >= 0 && v.rc_signal <= 100;
-    left.tracks[0] = track(rc ? "RC " + std::to_string(v.rc_signal) + "%" : "RC --", rc, rc ? v.rc_signal / 100.0f : 0,
-                           rc && v.rc_signal < 20 ? 2 : rc && v.rc_signal < 40 ? 1 : 0);
+    canopy::Figure rc_fig;
+    rc_fig.shown = rc_fig.known = true;
+    rc_fig.value = rc ? std::to_string(v.rc_signal) : "--";
+    rc_fig.unit = "% RC";
+    rc_fig.alert = rc && v.rc_signal < 20 ? 2 : rc && v.rc_signal < 40 ? 1 : 0;
+    left.figures[2] = rc_fig;
+    const bool pack = view_fresh(v.battery_at, t);
+    if (pack && v.left >= 0 && v.left <= 100) {
+        const auto cell = left.tracks[0];
+        left.tracks[0] = track("BATT", std::to_string(v.left) + "%", true, v.left / 100.0f, cell.alert);
+        left.tracks[0].blink = cell.blink;
+    } else if (pack && v.cells > 0 && v.volts > 0.5f) {
+        left.tracks[0].value = num("%.2fV", v.volts / v.cells);
+    }
+    // SAG: how far the cell is under its own 10 s average, full at 0.5 V (ui/hud_battery.cpp)
+    if (left.tracks[1].shown && left.tracks[1].label == "SAG")
+        left.tracks[1].value = pack && v.cells > 0 ? num("%.2fV", left.tracks[1].level * 0.5f) : "--";
     const bool sats = view_fresh(v.gps_at, t);
     left.rows[0] = row(canopy::RowIcon::Drone,
-                       {{view_fresh(v.battery_at, t) && v.mah > 0 ? std::to_string(v.mah) + "mAh" : "--mAh", 0},
-                        {sats ? std::to_string(v.sats) + " SAT" : "-- SAT", sats && v.sats < 6 ? 2 : 0}});
+                       {{pack && v.mah > 0 ? std::to_string(v.mah) : "--", "mAh"},
+                        {sats ? std::to_string(v.sats) : "--", " SAT", sats && v.sats < 6 ? 2 : 0}});
     const bool cpu = air && v.cpu >= 0, soc = air && v.temperature != 127;
-    std::vector<std::pair<std::string, int>> cam = {
-        {(cpu ? std::to_string(v.cpu) : "--") + "% CPU", cpu && v.cpu >= 95 ? 2 : cpu && v.cpu >= 85 ? 1 : 0},
-        {(soc ? std::to_string(v.temperature) : "--") + "C SOC", soc ? canopy::temperature_alert((float)v.temperature) : 0}};
-    if (air && v.night) cam.push_back({"NIGHT", 0});
+    std::vector<Cell> cam = {
+        {cpu ? std::to_string(v.cpu) : "--", "% CPU", cpu && v.cpu >= 95 ? 2 : cpu && v.cpu >= 85 ? 1 : 0},
+        {soc ? std::to_string(v.temperature) : "--", "\xc2\xb0" "C SOC", soc ? canopy::temperature_alert((float)v.temperature) : 0}};
+    if (air && v.night) cam.push_back({"NIGHT", ""});
     left.rows[1] = row(canopy::RowIcon::Drone, cam);
     // right, the video link (OpenIPC) only. Big: the margin left - where aalink's
     // quality stands between its lowest rung's threshold (22 %: under it there
@@ -194,18 +221,22 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     // 255: the VRX does not know (no camera); the tracks take 0..1 only
     const bool ant_a = link && v.signal_a >= 0 && v.signal_a <= 100;
     const bool ant_b = link && v.signal_b >= 0 && v.signal_b <= 100;
-    right.tracks[0] = track(ant_a ? "ANT A " + std::to_string(v.signal_a) + "%" : "ANT A --", ant_a, v.signal_a / 100.0f, 0);
-    right.tracks[1] = track(ant_b ? "ANT B " + std::to_string(v.signal_b) + "%" : "ANT B --", ant_b, v.signal_b / 100.0f, 0);
+    // the two antennas weigh the same: one height for both
+    constexpr uint8_t kAntenna = 6;
+    right.tracks[0] = track("ANT A", ant_a ? std::to_string(v.signal_a) + "%" : "--", ant_a, v.signal_a / 100.0f, 0);
+    right.tracks[1] = track("ANT B", ant_b ? std::to_string(v.signal_b) + "%" : "--", ant_b, v.signal_b / 100.0f, 0);
+    right.tracks[0].height = right.tracks[1].height = kAntenna;
+    right.tracks[1].segments = right.tracks[0].segments;
     right.rows[0] = row(canopy::RowIcon::Drone,
-                        {{(air && v.mcs != 255 ? std::to_string(v.mcs) : "--") + " MCS", 0},
+                        {{air && v.mcs != 255 ? std::to_string(v.mcs) : "--", " MCS"},
                          // its power in dBm, shown in mW as fpvOS shows its own ("25mW")
-                         {air && std::isfinite(v.power) ? std::to_string((int)std::lround(std::pow(10.0f, v.power / 10))) + "mW" : "--mW", 0},
-                         {u.model.backend.link.video_mbps > 0.05f ? num("%.1fMbps", u.model.backend.link.video_mbps) : "--Mbps", 0}});
-    right.rows[1] = row(canopy::RowIcon::Goggles,
-                        {{pictures && video.height > 0
-                              ? std::to_string(video.height) + "p" + (video.fps > 0 ? std::to_string(video.fps) : "")
-                              : "--", 0},
-                         latency_cell(u, pictures, now)});
+                         {air && std::isfinite(v.power) ? std::to_string((int)std::lround(std::pow(10.0f, v.power / 10))) : "--", "mW"},
+                         {u.model.backend.link.video_mbps > 0.05f ? num("%.1f", u.model.backend.link.video_mbps) : "--", "Mbps"}});
+    const bool sized = pictures && video.height > 0;
+    std::vector<Cell> seen = {{sized ? std::to_string(video.height) : "--", "p"}};
+    if (sized && video.fps > 0) seen.push_back({std::to_string(video.fps), "fps"});
+    seen.push_back(latency_cell(u, pictures, now));
+    right.rows[1] = row(canopy::RowIcon::Goggles, seen);
     // the flight mode as the right blade's word, when fpvOS has none to say
     if (d.panels[1].state.empty() && view_fresh(v.craft_at, t) && v.mode[0]) {
         d.panels[1].state = v.mode;

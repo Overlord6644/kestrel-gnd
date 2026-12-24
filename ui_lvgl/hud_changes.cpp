@@ -23,14 +23,14 @@ void hud_changes(const HudData& o, const HudData& d, std::map<std::string, uint3
         for (size_t k = 0; k < a.content.tracks.size(); ++k) {
             const auto& x = a.content.tracks[k]; const auto& y = b.content.tracks[k];
             const bool lit = int(x.level * x.segments + 0.5f) != int(y.level * y.segments + 0.5f);
-            if (lit || x.shown != y.shown || x.label != y.label || x.alert != y.alert || x.link_alert != y.link_alert || x.blink != y.blink || x.stale != y.stale || x.color != y.color)
+            if (lit || x.shown != y.shown || x.label != y.label || x.value != y.value || x.height != y.height || x.alert != y.alert || x.link_alert != y.link_alert || x.blink != y.blink || x.stale != y.stale || x.color != y.color)
                 bump(n + (y.label.empty() ? "bar " + std::to_string(k) : y.label) + " bar");
         }
         for (size_t k = 0; k < a.content.rows.size(); ++k) {
             const auto& x = a.content.rows[k]; const auto& y = b.content.rows[k];
             bool same = x.shown == y.shown && x.icon == y.icon && x.parts.size() == y.parts.size();
             for (size_t q = 0; same && q < x.parts.size(); ++q)
-                same = x.parts[q].text == y.parts[q].text && x.parts[q].alert == y.parts[q].alert && x.parts[q].kind == y.parts[q].kind;
+                same = x.parts[q].text == y.parts[q].text && x.parts[q].unit == y.parts[q].unit && x.parts[q].alert == y.parts[q].alert && x.parts[q].kind == y.parts[q].kind;
             if (!same) bump(n + "row " + std::to_string(k));
         }
     }

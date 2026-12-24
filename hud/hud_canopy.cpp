@@ -406,7 +406,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         // left a third of the panel empty between a name and its track.
         float lab_w = 0.0f;
         for (const auto& t : c.tracks)
-            if (t.shown) lab_w = fmaxf(lab_w, canvas_->text_width(t.label.c_str(), T_LABEL));
+            if (t.shown) lab_w = fmaxf(lab_w, canvas_->text_width(canopy::track_text(t).c_str(), T_LABEL));
         float tx0, tw;
         if (left) { tx0 = LXo(kEdge) + lab_w + kLabelGap * UX; tw = LXo(271.0f) - tx0; }
         else      { tx0 = RXo(271.0f); tw = (RXo(kEdge) - lab_w - kLabelGap * UX) - tx0; }
@@ -418,11 +418,11 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
             const float* warn = t.alert == 2 ? TH.crit : TH.warn;
             const float* trgb = t.alert ? warn : canopy::alert_rgb(t.link_alert, data ? TH.data : TH.accent);
             const float* lrgb = t.alert ? warn : canopy::alert_rgb(t.link_alert, data ? TH.text : TH.accent);
-            canvas_->text(t.label.c_str(), left ? LXo(kEdge) : RXo(kEdge), MY(i == 0 ? 527.0f : 537.0f), T_LABEL, !left,
+            canvas_->text(canopy::track_text(t).c_str(), left ? LXo(kEdge) : RXo(kEdge), MY(i == 0 ? 527.0f : 537.0f), T_LABEL, !left,
                           lrgb[0] * d, lrgb[1] * d, lrgb[2] * d);
             const bool thin = t.segments == canopy::kSegmentsThin;
             const float lo = i == 0 ? 0.70f : thin ? 0.55f : 0.60f, hi = thin ? 0.85f : 1.00f;
-            canvas_->seg_track(tx0, MY(i == 0 ? 525.0f : 534.0f), tw, (i == 0 ? 9.0f : 4.0f) * U, t.segments,
+            canvas_->seg_track(tx0, MY(i == 0 ? 525.0f : 534.0f), tw, (t.height ? float(t.height) : i == 0 ? 9.0f : 4.0f) * U, t.segments,
                                t.level, left, trgb[0], trgb[1], trgb[2], lo * d, hi * d, f_block);
         }
     };
@@ -844,7 +844,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
                  : i == canopy::RowIcon::Distance ? VecIcon::Distance : VecIcon::Drone;
         };
         auto width = [&](const canopy::RowPart& part) {
-            return part.kind == canopy::RowPart::Kind::Icon ? iw : canvas_->text_width(part.text.c_str(), T_ROW);
+            return part.kind == canopy::RowPart::Kind::Icon ? iw : canvas_->text_width(canopy::part_text(part).c_str(), T_ROW);
         };
         // A piece at x: its left edge on the left blade, its right edge on the right.
         auto draw = [&](const canopy::RowPart& part, float x, float base) {
@@ -854,7 +854,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
                 canvas_->text(part.text.c_str(), x, BL(base, T_ROW), T_ROW, !left, wr * 0.68f, wg * 0.68f, wb * 0.68f);
             } else {
                 const float* rgb = canopy::alert_rgb(part.alert, TH.text);
-                canvas_->text(part.text.c_str(), x, BL(base, T_ROW), T_ROW, !left, rgb[0] * rdim, rgb[1] * rdim, rgb[2] * rdim);
+                canvas_->text(canopy::part_text(part).c_str(), x, BL(base, T_ROW), T_ROW, !left, rgb[0] * rdim, rgb[1] * rdim, rgb[2] * rdim);
             }
         };
         for (int i = 0; i < canopy::kRows; i++) {

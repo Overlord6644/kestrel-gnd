@@ -99,7 +99,18 @@ struct Track {
     int alert = 0;              // the theme's warn/crit, name and track (the flight pack)
     int link_alert = 0;         // amber/red, name and track (the video link's warning)
     bool blink = false, stale = false;
+    // The track's reading after its name ("SAG 0.18V"): the name quiet, the
+    // reading in the text colour. Not on the wire: written into the label.
+    std::string value;
+    // Its height in design rows, 0: by its place (the first 9, the second 4).
+    // Two tracks of the same weight (a receiver's two antennas) take the same.
+    uint8_t height = 0;
 };
+// A track's words as one string (the label, then its reading): for the wire,
+// the logs and an engine that draws them in one colour.
+inline std::string track_text(const Track& t) {
+    return t.value.empty() ? t.label : t.label.empty() ? t.value : t.label + " " + t.value;
+}
 enum class RowIcon : uint8_t { None, Drone, Goggles, Distance };
 // One piece of a row: text, a dimmed bullet, or an icon; alert 1/2 amber/red
 // (temperatures, the receiver's supply). gap: the space before it, in tenths
@@ -111,7 +122,14 @@ struct RowPart {
     RowIcon icon = RowIcon::None;
     int alert = 0;
     uint8_t gap = 0;
+    // What the value is counted in ("mAh", "°C SOC", "MCS"), after it, a step
+    // smaller and quiet whatever the alert (that colours the value). Not on
+    // the wire: written after the text.
+    std::string unit;
 };
+// A piece's words as one string: for the wire, the logs and an engine that
+// draws them in one colour.
+inline std::string part_text(const RowPart& p) { return p.text + p.unit; }
 // A row: whose reading it is (its icon, outboard), then its pieces in reading
 // order. On the right blade the icon is at the screen edge and the pieces end
 // against it.
