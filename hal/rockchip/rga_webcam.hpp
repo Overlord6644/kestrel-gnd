@@ -8,10 +8,13 @@
 // Another size (720p): made at that size, not at the screen's and scaled
 // after - the 1080p blend read the screen-sized OSD (8 MB) for every picture,
 // 16.5 ms a picture with the VEPU beside it, the webcam's limit (~49 fps at
-// 720p with 90 fps video). Here the picture is scaled into the frame where
-// the screen shows it, the OSD scaled once each time it changes (far less
-// often than 90 times a second) and kept, and the two blended at the frame's
-// size.
+// 720p with 90 fps video). Here the OSD is scaled once each time it changes
+// (far less often than 90 times a second) and kept, and the picture scaled
+// and the OSD blended over it in one RGA pass where the picture fills the
+// frame (RGA2 scales the first source; the second, the OSD, must be the
+// frame's size: librga im2d_impl.cpp, the kernel's rga2_reg_info.c), else
+// scaled into its place first and blended after. RGA2 does 2 pixels a
+// clock at 300 MHz: one 1080p read ~4.5 ms (Rockchip_FAQ_RGA Q1.1).
 //
 // Buffers from the DMA heap (KESTREL_WEBCAM_HEAP: one heap's name under
 // /dev/dma_heap, to try another), made for the sizes asked, kept.
@@ -59,6 +62,7 @@ private:
     uint32_t dec_epoch_ = 0;
     std::map<int, uint32_t> osd_imp_;                     // OSD fb DMA-BUF -> handle
     // Time spent, for the log (KESTREL: screen-cam's 5 s line).
-    unsigned n_ = 0, n_osd_ = 0;
+    unsigned n_ = 0, n_osd_ = 0, n_one_ = 0;
+    bool one_pass_refused_ = false;   // RGA turned down scaling and blending at once
     uint64_t us_video_ = 0, us_osd_ = 0, us_blend_ = 0, said_ = 0;
 };

@@ -149,6 +149,7 @@ bool RgaWebcam::other_size(const ScreenPair& pair, int osd_fd, uint32_t osd_stri
         }
         vx_ = vx; vy_ = vy; vw_ = vw; vh_ = vh;
     }
+    const bool fills = vx == 0 && vy == 0 && vw == w_ && vh == h_;
     const uint32_t dh = import_decoded(*du);
     if (!dh) { std::printf("webcam RGA: cannot import decoded picture fd %d\n", du->prime_fd); return false; }
     const int ver_stride = du->pitches[0] ? (int)(du->offsets[1] / du->pitches[0]) : (int)du->height;
@@ -162,10 +163,19 @@ bool RgaWebcam::other_size(const ScreenPair& pair, int osd_fd, uint32_t osd_stri
     const im_rect dr = {vx, vy, vw, vh};
     rga_buffer_t none = {};
     const im_rect nr = {};
-    IM_STATUS st = improcess(pic, vid, none, sr, dr, nr, IM_SYNC);
-    if (!ok(st)) { std::printf("webcam RGA: scaling the picture failed: %s\n", imStrError(st)); return false; }
-    const uint64_t t1 = get_time_us();
-    us_video_ += t1 - t0;
+    IM_STATUS st;
+    // The picture fills the frame and there is an OSD: scaled and blended in
+    // one pass (RGA2 scales the source; only the OSD, its second source,
+    // must be the frame's size) - one 1080p read instead of a 1080p scale
+    // and a 720p blend. Done in two where RGA turns that down.
+    const bool one_pass = fills && osd_fd >= 0 && !one_pass_refused_;
+    uint64_t t1 = t0;
+    if (!one_pass) {
+        st = improcess(pic, vid, none, sr, dr, nr, IM_SYNC);
+        if (!ok(st)) { std::printf("webcam RGA: scaling the picture failed: %s\n", imStrError(st)); return false; }
+        t1 = get_time_us();
+        us_video_ += t1 - t0;
+    }
 
     // The OSD at the frame's scale, again only when it changed.
     if (osd_fd < 0) {
@@ -188,6 +198,23 @@ bool RgaWebcam::other_size(const ScreenPair& pair, int osd_fd, uint32_t osd_stri
     }
     const uint64_t t2 = get_time_us();
     us_osd_ += t2 - t1;
+    if (one_pass) {
+        rga_buffer_t dst = wrapbuffer_handle(out_.rga, w_, h_, RK_FORMAT_YCbCr_420_SP, w_, rows16(h_));
+        const im_rect full = {0, 0, w_, h_};
+        st = improcess(pic, dst, osd, sr, full, full, IM_ALPHA_BLEND_DST_OVER | IM_SYNC);
+        if (ok(st)) {
+            us_blend_ += get_time_us() - t2;
+            n_one_++;
+            out.fd = out_.fd;
+            out.size = out_.size;
+            return true;
+        }
+        std::printf("webcam RGA: scaling and blending in one pass refused (%s): in two from now on\n",
+                    imStrError(st));
+        one_pass_refused_ = true;
+        st = improcess(pic, vid, none, sr, dr, nr, IM_SYNC);
+        if (!ok(st)) { std::printf("webcam RGA: scaling the picture failed: %s\n", imStrError(st)); return false; }
+    }
 
     // The OSD over the picture (rga_compositor.cpp: premultiplied, dst over).
     rga_buffer_t dst = wrapbuffer_handle(out_.rga, w_, h_, RK_FORMAT_YCbCr_420_SP, w_, rows16(h_));
@@ -220,10 +247,12 @@ bool RgaWebcam::compose(const ScreenPair& pair, int osd_fd, uint32_t osd_stride,
     n_++;
     if (t >= said_) {
         if (said_ && n_ && !same)
-            std::printf("webcam RGA: %dx%d, per picture: picture %.1f ms, OSD %.1f ms (scaled %u times), blend %.1f ms\n",
-                        w_, h_, us_video_ / 1000.0 / n_, us_osd_ / 1000.0 / n_, n_osd_, us_blend_ / 1000.0 / n_);
+            std::printf("webcam RGA: %dx%d, per picture: picture %.1f ms, OSD %.1f ms (scaled %u times), blend %.1f ms"
+                        " (%u of %u in one pass)\n",
+                        w_, h_, us_video_ / 1000.0 / n_, us_osd_ / 1000.0 / n_, n_osd_, us_blend_ / 1000.0 / n_,
+                        n_one_, n_);
         said_ = t + 5000000;
-        n_ = n_osd_ = 0;
+        n_ = n_osd_ = n_one_ = 0;
         us_video_ = us_osd_ = us_blend_ = 0;
     }
     return true;

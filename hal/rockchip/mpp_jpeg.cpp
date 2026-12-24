@@ -10,7 +10,10 @@
 // the picture's last row would be read past its end.
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+
+#include "base/time_util.h"
 
 #include <rockchip/rk_mpi.h>
 
@@ -74,16 +77,31 @@ bool MppJpegEncoder::setup(const hal::Nv12Dmabuf& in, int quality) {
     }
     // Room for any JPEG of it: at quality 99 a screen of noise stays under
     // a byte a pixel (the NV12 itself is 1.5).
+    //
+    // CPU-cached: the JPEG is copied out of it by the CPU, and a read of
+    // uncached memory on the A55 is slow (MPP's DRM buffers are uncached
+    // unless asked, osal/allocator/allocator_drm.c); synced before each read.
+    // KESTREL_JPEG_UNCACHED=1: as before, to compare.
     MppBufferGroup grp = nullptr;
     MppBuffer buf = nullptr;
     const size_t size = (size_t)in.stride * in.ver_stride + 4096;
-    if (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_DRM) ||
-        mpp_buffer_get(grp, &buf, size)) {
+    const char* unc = getenv("KESTREL_JPEG_UNCACHED");
+    bool cached = !(unc && atoi(unc));
+    if (cached && (mpp_buffer_group_get_internal(&grp, (MppBufferType)(MPP_BUFFER_TYPE_DRM | MPP_BUFFER_FLAGS_CACHABLE)) ||
+                   mpp_buffer_get(grp, &buf, size))) {
+        if (grp) mpp_buffer_group_put(grp);
+        grp = nullptr;
+        buf = nullptr;
+        cached = false;
+    }
+    if (!buf && (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_DRM) ||
+                 mpp_buffer_get(grp, &buf, size))) {
         std::printf("MppJpeg: output buffer refused\n");
         if (grp) mpp_buffer_group_put(grp);
         mpp_destroy(ctx);
         return false;
     }
+    cached_ = cached;
     ctx_ = ctx;
     mpi_ = mpi;
     out_grp_ = grp;
@@ -94,7 +112,8 @@ bool MppJpegEncoder::setup(const hal::Nv12Dmabuf& in, int quality) {
     stride_ = in.stride;
     vs_ = in.ver_stride;
     quality_ = quality;
-    std::printf("MppJpeg: %dx%d (stride %d, %d rows), quality %d\n", w_, h_, stride_, vs_, quality_);
+    std::printf("MppJpeg: %dx%d (stride %d, %d rows), quality %d, output buffer %s\n", w_, h_, stride_, vs_,
+                quality_, cached_ ? "cached" : "uncached");
     return true;
 }
 
@@ -138,14 +157,32 @@ bool MppJpegEncoder::encode(const hal::Nv12Dmabuf& in, int quality, std::vector<
     mpp_meta_set_packet(mpp_frame_get_meta(frame), KEY_OUTPUT_PACKET, packet);
 
     bool ok = false;
+    const uint64_t t0 = get_time_us();
     if (!mpi->encode_put_frame(ctx, frame)) {
         MppPacket got = nullptr;
         if (!mpi->encode_get_packet(ctx, &got) && got) {
+            const uint64_t t1 = get_time_us();
             const size_t len = mpp_packet_get_length(got);
             const uint8_t* p = (const uint8_t*)mpp_packet_get_pos(got);
             if (len && p && len <= out_size_) {
+                // What the VEPU wrote, seen through the cache: synced first.
+                if (cached_) mpp_buffer_sync_partial_begin((MppBuffer)out_buf_, 0, (RK_U32)len);
                 out.assign(p, p + len);
+                if (cached_) mpp_buffer_sync_partial_end((MppBuffer)out_buf_, 0, (RK_U32)len);
                 ok = true;
+                const uint64_t t2 = get_time_us();
+                n_++;
+                hw_us_ += t1 - t0;
+                copy_us_ += t2 - t1;
+                bytes_ += len;
+                if (t2 >= said_) {
+                    if (said_ && n_)
+                        std::printf("MppJpeg: 5 s: %u JPEGs %dx%d, VEPU %.1f ms, copy %.2f ms, %.0f kB each\n", n_,
+                                    w_, h_, hw_us_ / 1000.0 / n_, copy_us_ / 1000.0 / n_, bytes_ / 1000.0 / n_);
+                    said_ = t2 + 5000000;
+                    n_ = 0;
+                    hw_us_ = copy_us_ = bytes_ = 0;
+                }
             }
             if (got != packet) mpp_packet_deinit(&got);
         }

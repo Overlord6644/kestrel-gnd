@@ -21,4 +21,8 @@ private:
     int w_ = 0, h_ = 0, stride_ = 0, vs_ = 0, quality_ = 0;
     std::map<int, void*> imported_;             // DMA-BUF fd -> MppBuffer
     unsigned failures_ = 0;
+    bool cached_ = false;                // the output buffer CPU-cached (synced before it is read)
+    // Time spent, for the log every 5 s: the VEPU (put + get), the copy out.
+    unsigned n_ = 0;
+    uint64_t hw_us_ = 0, copy_us_ = 0, bytes_ = 0, said_ = 0;
 };
