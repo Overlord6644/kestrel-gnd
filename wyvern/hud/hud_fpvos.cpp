@@ -4,7 +4,10 @@
 #include "dvr/dvr.hpp"
 #include "hud/osd_detail.hpp"
 #include "wyvern/fpvos/fpvos_ui.h"
+#include "wyvern/latency/air_times.hpp"
 #include "wyvern/telemetry/craft_feed.hpp"
+
+#include <algorithm>
 
 #include <arpa/inet.h>
 #include <cstdio>
@@ -97,6 +100,8 @@ void FpvosLayer::run() {
     while (!stop_) {
         const uint64_t now = get_time_us();
         FuiFacts f{};
+        FuiLatency lat{};
+        std::string lat_label;
         bool tell = false;
         {
             std::lock_guard<std::mutex> hold(lock_);
@@ -110,11 +115,18 @@ void FpvosLayer::run() {
                 f.signal_a = f.signal_b = -1;
                 f.recording = facts_.recording;
                 f.recording_name = name.empty() ? nullptr : name.c_str();
+                lat.ms = facts_.latency_ms;
+                lat.quality = facts_.latency_quality;
+                lat_label = facts_.latency_label;
+                lat.label = lat_label.c_str();
                 facts_new_ = false;
                 tell = true;
             }
         }
-        if (tell) fui_facts(&f, now);
+        if (tell) {
+            fui_facts(&f, now);
+            fui_latency(&lat, now);
+        }
         for (const auto& k : keys)
             if (k.first <= kestrel_ui::Key::Back) fui_key((FuiKey)k.first, k.second);
         keys.clear();
@@ -159,8 +171,75 @@ void FpvosLayer::draw(render::Canvas& canvas, const float* mvp, float fw, float 
 // The frame as fpvOS has it: what the video is, then its picture over it. The
 // idle screen, the panels, the instruments and the menu are all in that
 // picture; only the prompts of this program (a card to format...) go on top.
+// The goggles row's latency. This VRX's own: capture to the picture lit on
+// its output, the median of the last second (a picture's figure is its
+// slowest slice's), from the renderer's ring - with the camera's capture
+// times from wyvern-gnd's relay on a Sphere Link. But when the PC that shows
+// this VRX's output (its HDMI through a capture card, or the VRX as a
+// webcam) says what it measures, that is the figure: it ends where the
+// pilot looks. Ours goes to the PC once a second (wyvern/latency/air_times).
+namespace {
+struct OwnLatency {
+    uint64_t at = 0, said_at = 0;
+    uint32_t seq = 0;
+    float median = -1, p95 = -1;
+    int n = 0;
+};
+}  // namespace
+
+static void latency_figure(LatencyRing& ring, pthread_mutex_t& lock, FpvosLayer::Facts& facts) {
+    static OwnLatency own;
+    const uint64_t now = get_time_us();
+    if (now - own.at >= 250000) {
+        own.at = now;
+        static std::vector<LatencyFrame> v;
+        pthread_mutex_lock(&lock);
+        ring.copy_to(v, 240);
+        pthread_mutex_unlock(&lock);
+        std::vector<float> ms;
+        for (const auto& e : v) {
+            if (!e.air || !e.t_us || e.t_us + 1000000 < now) continue;
+            float t = e.processing_ms + e.net_ms + e.dec_ms + e.disp_ms;
+            if (e.nslices >= 1) t = *std::max_element(e.slice_ms, e.slice_ms + e.nslices);
+            if (t > 0) ms.push_back(t);
+        }
+        own.n = (int)ms.size();
+        own.median = own.p95 = -1;
+        if (!ms.empty()) {
+            std::sort(ms.begin(), ms.end());
+            own.median = ms[ms.size() / 2];
+            own.p95 = ms[std::min(ms.size() - 1, ms.size() * 95 / 100)];
+        }
+    }
+    auto& air = wyvern::AirTimes::instance();
+    if (now - own.said_at >= 1000000) {
+        own.said_at = now;
+        sc_report r{};
+        r.source = SC_SRC_VRX;
+        r.kind = SC_C2A;
+        r.quality = own.n ? SC_Q_GOOD : SC_Q_NONE;
+        r.median_us = own.n ? (uint32_t)(own.median * 1000) : 0;
+        r.p95_us = own.n ? (uint32_t)(own.p95 * 1000) : 0;
+        r.frames = (uint16_t)std::min(own.n, 65535);
+        r.seq = ++own.seq;
+        air.report(r);
+    }
+    sc_report pc{};
+    uint64_t pc_at = 0;
+    if (air.peer(pc, pc_at) && now - pc_at < 3000000 && pc.quality > SC_Q_NONE &&
+        (pc.source == SC_SRC_PC_UVC || pc.source == SC_SRC_PC_HDMI)) {
+        facts.latency_ms = pc.median_us / 1000.0f;
+        facts.latency_quality = pc.quality;
+        facts.latency_label = "PC";
+        return;
+    }
+    facts.latency_ms = own.median;
+    facts.latency_quality = own.n ? 2 : 0;
+}
+
 void OSD::render_fpvos(Frame& f) {
     FpvosLayer::Facts facts;
+    latency_figure(osd_vars.latency_ring, osd_mutex, facts);
     facts.mbps = f.v_bw;
     facts.fps = f.cur_fps;
     facts.width = (int)f.v_width;

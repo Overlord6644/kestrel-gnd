@@ -48,6 +48,7 @@ private:
 
     uint64_t bytes_ = 0, pics_ = 0, last_video_us_ = 0, second_us_ = 0, asked_us_ = 0;
     uint64_t log_lost_ = 0;
+    uint64_t timed_ = 0;         // pictures with their capture time, this second
     bool up_ = false;
 };
 

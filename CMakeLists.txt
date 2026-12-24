@@ -174,7 +174,8 @@ kestrel_module(render FOLDERS render DEPS base
 # radio/bb_sdk_shim.cpp is not here: it overrides a function inside
 # libar8030_client.so, nothing of ours calls it, and a library would leave it
 # out - it is built into each program that runs the radio (below).
-kestrel_module(radio FOLDERS radio DEPS hal region system
+include(wyvern/latency/latency.cmake)
+kestrel_module(radio FOLDERS radio DEPS hal region system latency
     SOURCES radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio/ar8030_link_bind.cpp radio/ar8030_link_air.cpp
             radio/ar8030_link_rf.cpp radio/ar8030_link_stats.cpp radio/ar8030_link_video.cpp radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp
             radio/rtp_depay.cpp radio/rtp_link.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp

@@ -12,6 +12,7 @@
 
 #include "base/ltrace.hpp"
 #include "radio/model.hpp"
+#include "wyvern/latency/air_times.hpp"
 
 namespace radio {
 
@@ -40,12 +41,35 @@ void RtpLink::nal(const RtpDepay::Nal& n) {
     hdr_.idx = slice ? slice_++ : -1;
     hdr_.last = hdr_.ends = slice && n.last;
     hdr_.fps = fps_;
+    // when the camera's encoder handed this picture out (wyvern's relay)
+    {
+        wyvern::AirTimes::Frame f;
+        hdr_.out_us = wyvern::AirTimes::instance().find(n.ts, f) ? f.ready_us : 0;
+    }
     bytes_ += n.len;
     last_video_us_ = n.recv_us;
     out_.nal(n.data, n.len, n.recv_us, hdr_);
 }
 
-void RtpLink::picture_start(uint64_t, VideoOut::PictureTiming& t) { t.air_unknown = true; }
+// Its capture, from the camera's sidecar through wyvern-gnd's relay, already
+// on our clock (wyvern/latency/air_times.hpp). Unknown when the relay has not
+// told of it, or its clock is not synchronised yet (capture 0), or the figure
+// is not believable.
+void RtpLink::picture_start(uint64_t recv_us, VideoOut::PictureTiming& t) {
+    wyvern::AirTimes::Frame f;
+    if (!wyvern::AirTimes::instance().find(ts_, f) || f.cap_us >= recv_us ||
+        recv_us - f.cap_us > 1000000) {
+        t.air_unknown = true;
+        return;
+    }
+    t.measured = true;
+    t.air_us = (uint32_t)(recv_us - f.cap_us);
+    t.enc_us = f.ready_us > f.cap_us && f.ready_us < recv_us ? (uint32_t)(f.ready_us - f.cap_us) : 0;
+    t.cap_us = t.frame_cap_us = f.cap_us;
+    t.air_enc_us = t.enc_us;
+    // height: VideoOut takes the SPS's; readout and exposure: not sent (0)
+    timed_++;
+}
 void RtpLink::picture_done(const VideoOut::PictureDone&) {}
 
 bool RtpLink::ask_keyframe(const char* why) {
@@ -61,12 +85,13 @@ void RtpLink::second(uint64_t now) {
     if (second_us_) {
         model_.video_bandwidth(bytes_ * 8 / s / 1e6f);
         if (pics_ || depay_.lost() != log_lost_)
-            printf("rtp: %.1f Mbit/s, %.0f pictures/s, packets lost %llu, late %llu, slices broken %llu\n",
+            printf("rtp: %.1f Mbit/s, %.0f pictures/s, packets lost %llu, late %llu, slices broken %llu,"
+                   " capture times %.0f/s\n",
                    bytes_ * 8 / s / 1e6f, pics_ / s, (unsigned long long)(depay_.lost() - log_lost_),
-                   (unsigned long long)depay_.late(), (unsigned long long)depay_.broken_nals());
+                   (unsigned long long)depay_.late(), (unsigned long long)depay_.broken_nals(), timed_ / s);
     }
     log_lost_ = depay_.lost();
-    bytes_ = pics_ = 0;
+    bytes_ = pics_ = timed_ = 0;
     second_us_ = now;
 }
 
@@ -87,13 +112,27 @@ void RtpLink::run() {
         return;
     }
     printf("rtp: listening on UDP %d\n", port_);
+    auto& air = wyvern::AirTimes::instance();
+    air.open();
     uint8_t buf[65536];
+    uint32_t seen_ts = 0;
     while (!*stop_) {
-        pollfd p{fd, POLLIN, 0};
-        poll(&p, 1, 50);
+        pollfd p[2] = {{fd, POLLIN, 0}, {air.fd(), POLLIN, 0}};
+        poll(p, 2, 50);
+        air.readable();
+        air.tick(now_us());
         for (int i = 0; i < 256; i++) {
             const ssize_t n = recv(fd, buf, sizeof buf, MSG_DONTWAIT);
             if (n <= 0) break;
+            // a new picture: its early FRAME left the relay before this
+            // packet, so it is waiting on the other socket
+            if (n >= 12) {
+                const uint32_t ts = (uint32_t)buf[4] << 24 | buf[5] << 16 | buf[6] << 8 | buf[7];
+                if (ts != seen_ts) {
+                    seen_ts = ts;
+                    air.readable();
+                }
+            }
             depay_.packet(buf, (size_t)n, now_us());
         }
         out_.end_of_read();

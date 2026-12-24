@@ -41,3 +41,6 @@ gehee's `next` can only conflict here.
 | `hud/osd.hpp`, `hud/osd.cpp`, `hud/osd_frame.cpp`, `hud/osd_keys.cpp`, `hud/osd_video.cpp` | fpvOS's picture in place of this HUD, its keys, its video clock | fpvOS library |
 | `hud/osd.hpp`, `hud/osd_frame.cpp`, `app/main.cpp` | the webcam's picture taken, the webcam started (before the display: a headless box waits there for a screen, and the USB gadget stays off until the webcam's node is open) and stopped | webcam |
 | `hud/osd_frame.cpp` | Record on Arm stands aside while pcpilot records | pcpilot |
+| `CMakeLists.txt` | `include(wyvern/latency/latency.cmake)` before the radio part, `latency` in its DEPS | latency |
+| `radio/rtp_link.*` | the camera's capture times from wyvern-gnd's relay (`wyvern/latency/air_times.hpp`): `picture_start` fills the timing, each slice gets the encoder's time, the relay's socket polled beside the video | latency |
+| `radio/video_out.*` | the SPS's luma height kept, given to a picture whose radio times the capture but not the rows | latency |

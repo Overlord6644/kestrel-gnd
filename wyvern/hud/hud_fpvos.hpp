@@ -28,6 +28,10 @@ public:
         int fps = 0, width = 0, height = 0;
         bool recording = false;
         std::string recording_name;
+        // the goggles row's latency (fpvos_ui.h's FuiLatency)
+        float latency_ms = -1;
+        int latency_quality = 0;
+        std::string latency_label;
     };
 
     // nullptr when it is not asked for, or cannot start (said on stderr).

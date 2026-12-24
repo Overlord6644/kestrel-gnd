@@ -108,7 +108,7 @@ static int hevc_param_set_id(int type, const uint8_t* p, size_t n) {
 // Ceil(Log2(PicSizeInCtbsY)) - or 0 if the SPS does not parse. The same walk as
 // hevc_param_set_id, carried on to the coding block sizes.
 static int hevc_sps_addr_bits(const uint8_t* p, size_t n, uint32_t* ctb_out = nullptr,
-                              uint32_t* w_out = nullptr) {
+                              uint32_t* w_out = nullptr, uint32_t* h_out = nullptr) {
     Rbsp r(p, n);
     r.u(4);
     const uint32_t max_sub = r.u(3);
@@ -133,6 +133,7 @@ static int hevc_sps_addr_bits(const uint8_t* p, size_t n, uint32_t* ctb_out = nu
     const uint32_t ctbs = ((w + ctb - 1) / ctb) * ((h + ctb - 1) / ctb);
     if (ctb_out) *ctb_out = ctb;
     if (w_out) *w_out = w;
+    if (h_out) *h_out = h;
     int bits = 0;
     while ((1u << bits) < ctbs) bits++;
     return bits;
@@ -395,6 +396,8 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                 // Its capture, as the radio measured it.
                 PictureTiming pt;
                 src_.picture_start(recv_us, pt);
+                // a radio that times the capture but not the rows: the SPS's
+                if (pt.frame_cap_us && !pt.height) pt.height = sps_height_;
                 au_measured_ = pt.measured;
                 au_air_unknown_ = pt.air_unknown;
                 au_air_us_ = pt.air_us;
@@ -576,11 +579,12 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
             }
             // What reading a slice's start address takes (hevc_slice_address).
             if (codec_ == VideoCodec::H265 && nal_type == 33) {
-                uint32_t ctb = 0, w = 0;
-                const int bits = hevc_sps_addr_bits(nal + 2, len - 2, &ctb, &w);
+                uint32_t ctb = 0, w = 0, h = 0;
+                const int bits = hevc_sps_addr_bits(nal + 2, len - 2, &ctb, &w, &h);
                 if (bits > 0 && ctb) {
                     ctb_size_ = ctb;
                     ctbs_per_row_ = (w + ctb - 1) / ctb;
+                    sps_height_ = h;
                 }
                 // One it cannot read leaves the slices untimed (and Refresh
                 // Sync LEAD without the pictures' capture stamps): say so, once,

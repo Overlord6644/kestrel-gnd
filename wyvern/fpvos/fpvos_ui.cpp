@@ -66,6 +66,11 @@ struct Ui {
     uint64_t heard = 0, shown = 0, now = 0;
     std::atomic<uint64_t> frames{0}, frame_at{0};
     uint64_t frames_seen = 0;
+    // fui_latency's: the goggles row's figure
+    float lat_ms = -1;
+    int lat_quality = 0;
+    std::string lat_label;
+    uint64_t lat_at = 0;
 
     Ui(const std::string& assets) : instruments(FUI_W, FUI_H, assets + "/menu-fonts") {
         craft_view_init(&craft);
@@ -75,6 +80,17 @@ struct Ui {
     }
 };
 std::unique_ptr<Ui> g;
+
+// The goggles row's latency: "24ms", "PC 41ms" (measured by the PC that shows
+// this VRX's output), amber when the clocks behind it are in doubt, "--ms"
+// when there is none: never a guess.
+std::pair<std::string, int> latency_cell(const Ui& u, bool pictures, uint64_t now) {
+    if (!pictures || u.lat_quality <= 0 || u.lat_ms <= 0 || !u.lat_at || now - u.lat_at > 2000000)
+        return {"--ms", 0};
+    char b[32];
+    snprintf(b, sizeof(b), "%s%s%.0fms", u.lat_label.c_str(), u.lat_label.empty() ? "" : " ", u.lat_ms);
+    return {b, u.lat_quality == 1 ? 1 : 0};
+}
 
 std::string joined(const std::vector<std::string>& parts) {
     std::string s;
@@ -189,7 +205,7 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
                         {{pictures && video.height > 0
                               ? std::to_string(video.height) + "p" + (video.fps > 0 ? std::to_string(video.fps) : "")
                               : "--", 0},
-                         {pictures && video.latency_ms > 0 ? num("%.0fms", video.latency_ms) : "--ms", 0}});
+                         latency_cell(u, pictures, now)});
     // the flight mode as the right blade's word, when fpvOS has none to say
     if (d.panels[1].state.empty() && view_fresh(v.craft_at, t) && v.mode[0]) {
         d.panels[1].state = v.mode;
@@ -341,6 +357,14 @@ void fui_facts(const FuiFacts* f, uint64_t now) {
     b.media.recording_id = f->recording_name ? f->recording_name : "";
     if (f->version) m.version = f->version;
     (void)now;
+}
+
+void fui_latency(const FuiLatency* l, uint64_t now) {
+    if (!g || !l) return;
+    g->lat_ms = l->ms;
+    g->lat_quality = l->quality;
+    g->lat_label = l->label ? l->label : "";
+    g->lat_at = now;
 }
 
 void fui_key(FuiKey key, int repeat) {

@@ -13,6 +13,7 @@
 #include "display/display.hpp"
 #include "hal/jpeg_encoder.hpp"
 #include "hal/webcam_composer.hpp"
+#include "wyvern/latency/jpeg_stamp.h"
 #include "wyvern/uvc/uvc_out.hpp"
 #include "wyvern/uvc/uvc_proto.hpp"
 
@@ -81,11 +82,14 @@ public:
         return -1;
     }
     hal::WebcamComposer* composer(int i) { return slot_[i].composer; }
-    // Composed: to the VEPU.
-    void composed(int i, const hal::Nv12Dmabuf& in) {
+    // Composed: to the VEPU. cap_us: the capture of the video picture in it,
+    // our clock (0: not known); the JPEG then carries its times (jpeg_stamp.h).
+    void composed(int i, const hal::Nv12Dmabuf& in, uint64_t cap_us = 0) {
         {
             std::lock_guard<std::mutex> lk(m_);
             slot_[i].in = in;
+            slot_[i].cap_us = cap_us;
+            slot_[i].composed_us = get_time_us();
             slot_[i].state = Full;
             slot_[i].order = ++order_;
         }
@@ -115,6 +119,7 @@ private:
         hal::Nv12Dmabuf in;
         State state = Free;
         uint64_t order = 0;
+        uint64_t cap_us = 0, composed_us = 0;
     };
     void encode_loop() {
         pthread_setname_np(pthread_self(), "webcam-jpeg");
@@ -137,8 +142,16 @@ private:
             }
             const uint64_t t0 = get_time_us();
             const hal::Nv12Dmabuf in = slot_[i].in;
+            const uint64_t cap_us = slot_[i].cap_us, composed_us = slot_[i].composed_us;
             const bool ok = jpeg_->encode(in, kQuality, out);
             const uint64_t t1 = get_time_us();
+            // its times, for the PC's latency figure: right after the SOI
+            if (ok && cap_us && out.size() > 2 && out[0] == 0xff && out[1] == 0xd8) {
+                jpeg_stamp s{++stamp_seq_, cap_us, composed_us, t1};
+                uint8_t seg[JPEG_STAMP_LEN];
+                jpeg_stamp_make(seg, &s);
+                out.insert(out.begin() + 2, seg, seg + JPEG_STAMP_LEN);
+            }
             if (ok) UvcOut::instance().jpeg(out, in.w, in.h);
             {
                 std::lock_guard<std::mutex> lk(m_);
@@ -154,6 +167,7 @@ private:
     std::condition_variable cv_;
     std::vector<Slot> slot_;
     uint64_t order_ = 0;
+    uint32_t stamp_seq_ = 0;     // the JPEGs stamped (jpeg_stamp.h), encode thread only
     bool stop_ = false;
     unsigned encoded_ = 0, failed_ = 0;
     uint64_t enc_us_ = 0;
@@ -252,6 +266,7 @@ void ScreenCam::run() {
             }
             ScreenPair p;
             dev_->webcam_screen(p);
+            const uint64_t cap = du->slices ? du->slices->frame_cap_us : 0;
             p.video = du;
             uint32_t stride = 0;
             const int osd_fd = p.osd_fb ? dev_->osd_fb_dmabuf(p.osd_fb, &stride) : -1;
@@ -267,7 +282,7 @@ void ScreenCam::run() {
             if (ok) {
                 composed++;
                 comp_us += us;
-                pipe->composed(slot, in);
+                pipe->composed(slot, in, cap);
             } else if (++comp_failed >= 5) {
                 std::printf("screen-cam: RGA refused %u pictures: the other paths for a while\n", comp_failed);
                 comp_failed = 0;

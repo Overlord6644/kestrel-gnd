@@ -48,12 +48,12 @@ if(TURBOJPEG_LIB)
 else()
     kestrel_module(uvc FOLDERS wyvern/uvc DEPS base SOURCES wyvern/uvc/uvc_out.cpp)
 endif()
-kestrel_module(screencam FOLDERS wyvern/screencam DEPS uvc display hal
+kestrel_module(screencam FOLDERS wyvern/screencam DEPS uvc display hal latency
     SOURCES wyvern/screencam/screen_cam.cpp)
 
 set(WYVERN_MSP_DEPS telemetry)
 set(WYVERN_HUD_FOLDERS wyvern/hud wyvern/instruments wyvern/fpvos)
-set(WYVERN_HUD_DEPS ui_lvgl telemetry uvc)
+set(WYVERN_HUD_DEPS ui_lvgl telemetry uvc latency)
 set(WYVERN_HUD_SOURCES
     wyvern/instruments/instruments.cpp wyvern/instruments/ring_map.cpp
     wyvern/hud/hud_instruments.cpp wyvern/hud/hud_fpvos.cpp wyvern/hud/hud_webcam.cpp
