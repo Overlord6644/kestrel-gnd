@@ -78,19 +78,32 @@ void GlesHudLayer::begin() {
 // flip that landed while the loop slept frees its buffer before EGL wants one.
 void GlesHudLayer::release_unused_bos() {
     struct gbm_surface* gs = gs_;
-    for (size_t i = 0; i < bo_release_queue_.size(); ) {
-        struct gbm_bo* old_bo = bo_release_queue_[i];
-        auto it = bo_to_fb_.find(old_bo);
-        if (it != bo_to_fb_.end() && dev_.osd_fb_in_use(it->second)) { i++; continue; }
-        gbm_surface_release_buffer(gs, old_bo);
-        bo_release_queue_.erase(bo_release_queue_.begin() + i);
+    auto release_free = [&] {
+        for (size_t i = 0; i < bo_release_queue_.size(); ) {
+            struct gbm_bo* old_bo = bo_release_queue_[i];
+            auto it = bo_to_fb_.find(old_bo);
+            if (it != bo_to_fb_.end() && dev_.osd_fb_in_use(it->second)) { i++; continue; }
+            gbm_surface_release_buffer(gs, old_bo);
+            bo_release_queue_.erase(bo_release_queue_.begin() + i);
+        }
+    };
+    release_free();
+    // Every buffer held: one on screen, one on its way, and the webcam's copy
+    // (RGA, ~8 ms) or the recorder's reading a third. Wait for one of them to
+    // let go - a flip lands within a refresh, the copy within its few ms -
+    // rather than hand back a buffer still read: drawn into, it showed on the
+    // HDMI as the OSD gone for a frame, and in the webcam's picture as a torn one.
+    for (int waited = 0; bo_release_queue_.size() > 2 && waited < 20; ++waited) {
+        usleep(1000);
+        release_free();
     }
     // Backstop: never hold more than the old code did (two queued plus the
     // current one). Correct tracking never needs more; stale tracking (a lost
     // flip event) must not be able to lock every buffer and stall EGL.
     while (bo_release_queue_.size() > 2) {
-        static bool warned = false;
-        if (!warned) { warned = true; fprintf(stderr, "[OSD] releasing a buffer still marked in use (backstop)\n"); }
+        static unsigned backstops = 0;
+        if (++backstops == 1 || backstops % 100 == 0)
+            fprintf(stderr, "[OSD] releasing a buffer still marked in use (backstop), %u times\n", backstops);
         gbm_surface_release_buffer(gs, bo_release_queue_.front());
         bo_release_queue_.erase(bo_release_queue_.begin());
     }

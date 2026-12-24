@@ -70,6 +70,8 @@ struct Ui {
     float lat_ms = -1;
     int lat_quality = 0;
     std::string lat_label;
+    float peer_ms = -1;
+    int peer_quality = 0, peer_fps = 0;
     uint64_t lat_at = 0;
 
     Ui(const std::string& assets) : instruments(FUI_W, FUI_H, assets + "/menu-fonts") {
@@ -89,15 +91,28 @@ std::unique_ptr<Ui> g;
 //   "--" for a value not known, its unit still said
 struct Cell { std::string value, unit; int alert = 0; };
 
-// The goggles row's latency: "24ms", "41ms PC" (measured by the PC that shows
-// this VRX's output), amber when the clocks behind it are in doubt, "--ms"
-// when there is none: never a guess.
-Cell latency_cell(const Ui& u, bool pictures, uint64_t now) {
-    if (!pictures || u.lat_quality <= 0 || u.lat_ms <= 0 || !u.lat_at || now - u.lat_at > 2000000)
-        return {"--", "ms"};
+// The goggles row's latency: this screen's "24ms", amber when the clocks
+// behind it are in doubt, "--ms" when there is none: never a guess. Then,
+// when a PC shows this output and measures it too, its own after it ("141ms
+// PC"): the HDMI and the webcam carry this one OSD, each viewer reads his.
+std::vector<Cell> latency_cells(const Ui& u, bool pictures, uint64_t now) {
+    const bool fresh = pictures && u.lat_at && now - u.lat_at <= 2000000;
     char b[32];
-    snprintf(b, sizeof(b), "%.0f", u.lat_ms);
-    return {b, u.lat_label.empty() ? "ms" : "ms " + u.lat_label, u.lat_quality == 1 ? 1 : 0};
+    std::vector<Cell> out;
+    if (!fresh || u.lat_quality <= 0 || u.lat_ms <= 0) out.push_back({"--", "ms"});
+    else {
+        snprintf(b, sizeof(b), "%.0f", u.lat_ms);
+        out.push_back({b, "ms", u.lat_quality == 1 ? 1 : 0});
+    }
+    if (fresh && u.peer_quality > 0 && u.peer_ms > 0) {
+        snprintf(b, sizeof(b), "%.0f", u.peer_ms);
+        const std::string who = u.lat_label.empty() ? std::string("PC") : u.lat_label;
+        // its own rate too, a webcam's is not the camera's: one piece, the
+        // row stays within the wire's 8 (hud_protocol.cpp)
+        const std::string rate = u.peer_fps > 0 ? " " + std::to_string(u.peer_fps) + "fps" : "";
+        out.push_back({b, "ms" + rate + " " + who, u.peer_quality == 1 ? 1 : 0});
+    }
+    return out;
 }
 
 std::string joined(const std::vector<std::string>& parts) {
@@ -235,7 +250,7 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     const bool sized = pictures && video.height > 0;
     std::vector<Cell> seen = {{sized ? std::to_string(video.height) : "--", "p"}};
     if (sized && video.fps > 0) seen.push_back({std::to_string(video.fps), "fps"});
-    seen.push_back(latency_cell(u, pictures, now));
+    for (auto& c : latency_cells(u, pictures, now)) seen.push_back(c);
     right.rows[1] = row(canopy::RowIcon::Goggles, seen);
     // the flight mode as the right blade's word, when fpvOS has none to say
     if (d.panels[1].state.empty() && view_fresh(v.craft_at, t) && v.mode[0]) {
@@ -395,6 +410,9 @@ void fui_latency(const FuiLatency* l, uint64_t now) {
     g->lat_ms = l->ms;
     g->lat_quality = l->quality;
     g->lat_label = l->label ? l->label : "";
+    g->peer_ms = l->peer_ms;
+    g->peer_quality = l->peer_quality;
+    g->peer_fps = l->peer_fps;
     g->lat_at = now;
 }
 

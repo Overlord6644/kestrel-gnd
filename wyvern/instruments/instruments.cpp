@@ -412,8 +412,8 @@ void draw(render::Canvas& canvas, const craft_view& v, int64_t now, const Look& 
     else if (heading) compass_strip(pen, v, l);
     if (view_fresh(v.speed_at, now)) tape(pen, l, -1, v.speed * 3.6f, 40, 5, "km/h");
     {   // the G meter, always there: "-- G" while the load is not known; under
-        // it the most of this flight (since the craft armed), each in the
-        // colour its load has: amber from 3 G, red from 4 G
+        // it, quiet, the most of this flight (since the craft armed): "MAX 2.5 G".
+        // The load in the colour it has: amber from 3 G, red from 4 G
         static float most = 0;
         static int was_armed = 0;
         const bool armed = view_fresh(v.armed_at, now) && v.armed;
@@ -428,8 +428,8 @@ void draw(render::Canvas& canvas, const craft_view& v, int64_t now, const Look& 
         else snprintf(t, sizeof(t), "--");
         pen.reading(t, " G", -kTapeX - 26, kUnderTape, 26, 1, load(g), known ? 1.0f : 0.6f);
         if (most > 0) {
-            snprintf(t, sizeof(t), "%.1f", most);
-            pen.reading(t, " G MAX", -kTapeX - 26, kUnderTape + 30, 20, 1, load(most));
+            snprintf(t, sizeof(t), "MAX %.1f G", most);
+            pen.text(t, -kTapeX - 26, kUnderTape + 30, 20, 1, l.text, Pen::kQuiet);
         }
     }
     {   // each motor's rpm, in thousands, set out as the quad is seen from above:

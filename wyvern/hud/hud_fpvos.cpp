@@ -119,6 +119,9 @@ void FpvosLayer::run() {
                 lat.quality = facts_.latency_quality;
                 lat_label = facts_.latency_label;
                 lat.label = lat_label.c_str();
+                lat.peer_ms = facts_.peer_latency_ms;
+                lat.peer_quality = facts_.peer_latency_quality;
+                lat.peer_fps = facts_.peer_fps;
                 facts_new_ = false;
                 tell = true;
             }
@@ -233,15 +236,9 @@ static void latency_figure(LatencyRing& ring, pthread_mutex_t& lock, FpvosLayer:
         r.seq = ++own.seq;
         air.report(r);
     }
-    sc_report pc{};
-    uint64_t pc_at = 0;
-    if (air.peer(pc, pc_at) && now - pc_at < 3000000 && pc.quality > SC_Q_NONE &&
-        (pc.source == SC_SRC_PC_UVC || pc.source == SC_SRC_PC_HDMI)) {
-        facts.latency_ms = pc.median_us / 1000.0f;
-        facts.latency_quality = pc.quality;
-        facts.latency_label = "PC";
-        return;
-    }
+    // A PC's own figure (air.peer) is not drawn here: this OSD is the HDMI's
+    // and the webcam's alike, and the PC says its own in its window's title
+    // (pcpilot's latency.c). fpvos_ui still takes one (FuiLatency.peer_ms).
     facts.latency_ms = own.median;
     facts.latency_quality = own.n ? 2 : 0;
 }

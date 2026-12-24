@@ -52,15 +52,21 @@ FUI void fui_telemetry(const uint8_t *datagram, int n, uint64_t now);
 FUI void fui_frame(uint64_t now);                  /* a picture of the video was shown */
 FUI void fui_facts(const FuiFacts *facts, uint64_t now);
 
-/* The latency figure the goggles row shows: capture to the picture lit on
- * this screen, the median of the last second, in ms (<= 0: not known; "--").
- * label: who measured it when not this screen ("PC": the PC that shows this
- * VRX's output); NULL or "": this screen's own. quality: 2 the clocks are
- * proven, 1 doubtful (drawn amber), 0 unknown ("--"). Gone stale after 2 s. */
+/* The latency figures the goggles row shows: capture to the picture lit on
+ * this screen, the median of the last second, in ms (<= 0: not known; "--"),
+ * and beside it, when there is one, another screen's that shows this same
+ * picture (peer_ms, named by label: "PC", the PC that shows this VRX's
+ * output as a webcam or through a capture card). Both are drawn: the VRX's
+ * HDMI and its webcam carry the same picture, and each viewer reads his own.
+ * quality: 2 the clocks are proven, 1 doubtful (drawn amber), 0 unknown.
+ * Gone stale after 2 s. */
 typedef struct {
 	float ms;
 	int quality;
 	const char *label;
+	float peer_ms;
+	int peer_quality;
+	int peer_fps;      /* the pictures a second that screen shows, 0: not said */
 } FuiLatency;
 FUI void fui_latency(const FuiLatency *latency, uint64_t now);
 FUI void fui_key(FuiKey key, int repeat);
