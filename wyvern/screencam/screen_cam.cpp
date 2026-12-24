@@ -31,13 +31,13 @@ ScreenCam& ScreenCam::instance() {
 }
 
 void ScreenCam::start(std::shared_ptr<display::Display> dev, std::unique_ptr<hal::JpegEncoder> jpeg,
-                      std::unique_ptr<hal::WebcamComposer> composer,
-                      std::unique_ptr<hal::WebcamComposer> composer2) {
+                      std::vector<std::unique_ptr<hal::WebcamComposer>> composers) {
     if (thread_.joinable()) return;
     dev_ = std::move(dev);
     jpeg_ = std::move(jpeg);
-    composer_ = std::move(composer);
-    composer2_ = std::move(composer2);
+    composers_.clear();
+    for (auto& c : composers)
+        if (c) composers_.push_back(std::move(c));
     stop_ = false;
     thread_ = std::thread([this] { run(); });
 }
@@ -45,8 +45,7 @@ void ScreenCam::start(std::shared_ptr<display::Display> dev, std::unique_ptr<hal
 void ScreenCam::stop() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
-    composer_.reset();
-    composer2_.reset();
+    composers_.clear();
     jpeg_.reset();
     dev_.reset();
 }
@@ -54,15 +53,15 @@ void ScreenCam::stop() {
 namespace {
 
 // The Decoded path in two stages, as two pieces of hardware: RGA composes a
-// picture while the VEPU makes the one before a JPEG - so the rate is the
-// slower one's (the VEPU's: ~11 ms a 720p JPEG), not the two added. Two
-// composers, each with its buffers: one composed into, one encoded.
+// picture while the VEPU makes an earlier one a JPEG - so the rate is the
+// slower one's, not the two added. One composer a slot, each with its
+// buffers: one composed into, one encoded, one spare for the times one
+// stage is slow (kSlots).
 class Pipeline {
 public:
-    Pipeline(hal::WebcamComposer* a, hal::WebcamComposer* b, hal::JpegEncoder* jpeg)
-        : jpeg_(jpeg) {
-        slot_[0].composer = a;
-        slot_[1].composer = b;
+    Pipeline(const std::vector<std::unique_ptr<hal::WebcamComposer>>& c, hal::JpegEncoder* jpeg)
+        : jpeg_(jpeg), slot_(c.size()) {
+        for (size_t i = 0; i < c.size(); i++) slot_[i].composer = c[i].get();
         thread_ = std::thread([this] { encode_loop(); });
     }
     ~Pipeline() {
@@ -77,8 +76,8 @@ public:
     // A slot to compose into (null: both are waiting for the VEPU).
     int free_slot() {
         std::lock_guard<std::mutex> lk(m_);
-        for (int i = 0; i < 2; i++)
-            if (slot_[i].state == Free) return i;
+        for (size_t i = 0; i < slot_.size(); i++)
+            if (slot_[i].state == Free) return (int)i;
         return -1;
     }
     hal::WebcamComposer* composer(int i) { return slot_[i].composer; }
@@ -95,7 +94,11 @@ public:
     // Until nothing is waiting for or in the VEPU.
     void drain() {
         std::unique_lock<std::mutex> lk(m_);
-        cv_.wait(lk, [this] { return slot_[0].state == Free && slot_[1].state == Free; });
+        cv_.wait(lk, [this] {
+            for (const Slot& s : slot_)
+                if (s.state != Free) return false;
+            return true;
+        });
     }
     // The counters since the last call.
     void take_counts(unsigned* encoded, unsigned* failed, uint64_t* enc_us, int* w, int* h) {
@@ -120,10 +123,15 @@ private:
             int i = -1;
             {
                 std::unique_lock<std::mutex> lk(m_);
-                cv_.wait(lk, [this] { return stop_ || slot_[0].state == Full || slot_[1].state == Full; });
+                cv_.wait(lk, [this] {
+                    if (stop_) return true;
+                    for (const Slot& s : slot_)
+                        if (s.state == Full) return true;
+                    return false;
+                });
                 if (stop_) return;
-                // the older first
-                for (int k = 0; k < 2; k++)
+                // the oldest first
+                for (int k = 0; k < (int)slot_.size(); k++)
                     if (slot_[k].state == Full && (i < 0 || slot_[k].order < slot_[i].order)) i = k;
                 slot_[i].state = Encoding;
             }
@@ -144,7 +152,7 @@ private:
     hal::JpegEncoder* jpeg_;
     std::mutex m_;
     std::condition_variable cv_;
-    Slot slot_[2];
+    std::vector<Slot> slot_;
     uint64_t order_ = 0;
     bool stop_ = false;
     unsigned encoded_ = 0, failed_ = 0;
@@ -161,8 +169,7 @@ void ScreenCam::run() {
     DecodedTee& tee = DecodedTee::instance();
     display::Writeback* wb = dev_ ? dev_->writeback() : nullptr;
     const bool have_jpeg = jpeg_ != nullptr;
-    hal::WebcamComposer* composer2 = composer2_.get();
-    const bool have_composer = composer_ && composer2 && have_jpeg;
+    const bool have_composer = composers_.size() >= 2 && have_jpeg;
     std::unique_ptr<Pipeline> pipe;
     uint64_t failed_until = 0, decoded_failed_until = 0, gen = ~0ull, said_at = 0, tee_seq = 0;
     int pipe_w = 0, pipe_h = 0, pipe_sw = 0, pipe_sh = 0;
@@ -183,10 +190,12 @@ void ScreenCam::run() {
         if (!pipe) return;
         pipe->drain();
         pipe.reset();
-        composer_->reset();
-        composer2->reset();
+        for (auto& c : composers_) c->reset();
         if (jpeg_) jpeg_->forget_buffers();
         pipe_w = pipe_h = pipe_sw = pipe_sh = 0;
+        composed = skipped = comp_failed = 0;   // the next 5 s line counts the new path only
+        comp_us = 0;
+        said_at = 0;
     };
     while (!stop_) {
         const UvcOut::Want want = cam.want();
@@ -222,7 +231,7 @@ void ScreenCam::run() {
             if (pipe && (pipe_w != want.w || pipe_h != want.h || pipe_sw != screen.w || pipe_sh != screen.h))
                 stop_pipe();
             if (!pipe) {
-                pipe.reset(new Pipeline(composer_.get(), composer2, jpeg_.get()));
+                pipe.reset(new Pipeline(composers_, jpeg_.get()));
                 pipe_w = want.w; pipe_h = want.h; pipe_sw = screen.w; pipe_sh = screen.h;
             }
             std::shared_ptr<DecodedUnit> du = tee.take(tee_seq, 50);

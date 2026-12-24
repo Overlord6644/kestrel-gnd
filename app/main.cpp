@@ -257,9 +257,11 @@ int main(int argc, char **argv)
     // pictures each decoded one with the OSD over it (RGA), JPEG on the VEPU,
     // where the box has both; else the display's copy, else the HUD's GPU's
     // (wyvern/screencam/screen_cam.hpp).
-    if (dev && dev->has_output())
-        screencam::ScreenCam::instance().start(dev, platform::make_jpeg_encoder(), platform::make_webcam_composer(),
-                                               platform::make_webcam_composer());
+    if (dev && dev->has_output()) {
+        std::vector<std::unique_ptr<hal::WebcamComposer>> composers;
+        for (int i = 0; i < 3; i++) composers.push_back(platform::make_webcam_composer());   // composed, encoded, spare
+        screencam::ScreenCam::instance().start(dev, platform::make_jpeg_encoder(), std::move(composers));
+    }
 
 
     if (osd) {

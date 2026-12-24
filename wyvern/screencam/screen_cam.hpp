@@ -19,6 +19,7 @@
 #include <atomic>
 #include <memory>
 #include <thread>
+#include <vector>
 
 #include "display/writeback.hpp"
 
@@ -46,14 +47,15 @@ class ScreenCam {
 public:
     static ScreenCam& instance();
     void start(std::shared_ptr<display::Display> dev, std::unique_ptr<hal::JpegEncoder> jpeg,
-               std::unique_ptr<hal::WebcamComposer> composer, std::unique_ptr<hal::WebcamComposer> composer2);
+               std::vector<std::unique_ptr<hal::WebcamComposer>> composers);
     void stop();
 
 private:
     void run();
     std::shared_ptr<display::Display> dev_;
     std::unique_ptr<hal::JpegEncoder> jpeg_;
-    std::unique_ptr<hal::WebcamComposer> composer_, composer2_;   // two: one composed into, one encoded
+    // The Decoded path's, one a slot (screen_cam.cpp, Pipeline): at least two.
+    std::vector<std::unique_ptr<hal::WebcamComposer>> composers_;
     std::thread thread_;
     std::atomic<bool> stop_{false};
 };
