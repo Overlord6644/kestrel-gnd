@@ -67,9 +67,9 @@ std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder() {
 }
 
 std::unique_ptr<hal::WebcamComposer> make_webcam_composer() {
-#if KESTREL_SCREEN_ENC
+    // Not tied to KESTREL_SCREEN_ENC (screen recording): only RGA, false
+    // where this build has no librga (rga_compositor.cpp).
     if (RgaCompositor::available()) return std::unique_ptr<hal::WebcamComposer>(new RgaWebcam());
-#endif
     return nullptr;
 }
 
