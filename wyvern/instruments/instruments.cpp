@@ -206,7 +206,7 @@ void tape(Pen& pen, const Look& l, float side, float value, float span, float st
 // The ring map: a disc lying on the ground ahead of the pilot, heading up, at the
 // bottom of the screen; its rim is the compass. Plane units are px of a disc of
 // radius kRingR; ring() tilts them into screen px.
-constexpr float kRingY = 485.0f, kRingR = 430.0f, kRingTilt = 0.85f, kRingEye = 1304.0f;
+constexpr float kRingY = 485.0f, kRingR = 300.0f, kRingTilt = 0.85f, kRingEye = 1304.0f;
 
 P on_ring(float right, float ahead) {
     const float s = kRingEye / (kRingEye + ahead * std::sin(kRingTilt));
@@ -216,7 +216,16 @@ P on_ring(float right, float ahead) {
 void ring(Pen& pen, render::Canvas& canvas, const craft_view& v, int64_t now, const Look& l,
           bool home, float home_m, float home_deg, float metres, bool located) {
     const float hdg = v.heading, per = metres / kRingR;     // metres per plane unit
-    // the map: rings of quads, fading out to the rim
+    // Landing: low and near home, the map gives way to the ground behind it
+    // (to a tenth at 3 m, from 15 m); low far from home - a pass - keeps it.
+    // The rim, the home arrow and the craft stay.
+    float landing = 1.0f;
+    if (home && view_fresh(v.altitude_at, now)) {
+        const float low = clamp01((v.altitude - 3.0f) / 12.0f), far = clamp01((home_m - 40.0f) / 60.0f);
+        landing = 0.1f + 0.9f * std::max(low, far);
+    }
+    // the map: rings of quads, clear over the craft (the ground under it is
+    // what is looked at), fullest half way out, fading again to the rim
     if (located && l.map && l.map->image) {
         canvas.set_transform(l.mvp);
         const float k = l.frustum_h / 540.0f, h = hdg * kRad;
@@ -236,7 +245,8 @@ void ring(Pen& pen, render::Canvas& canvas, const craft_view& v, int64_t now, co
                     q[5 * c + 4] = l.map->v + north * l.map->dv_north;
                 }
                 const float r = (i + 0.5f) / kRings;
-                const float a = (0.9f - 0.45f * r) * (i == kRings - 1 ? 0.55f : 1.0f) * l.fade;
+                const float a = (r < 0.55f ? 0.25f + 0.25f * r / 0.55f : 0.5f - 0.15f * (r - 0.55f) / 0.45f)
+                              * (i == kRings - 1 ? 0.7f : 1.0f) * landing * l.fade;
                 canvas.image_quad(l.map->image, q, 1, 1, 1, a);
             }
     }
