@@ -181,11 +181,12 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     // or the cell) and its sag, each with its reading; the pack used and the
     // satellites, then the camera's own state
     const bool rc = view_fresh(v.rc_at, t) && v.rc_signal >= 0 && v.rc_signal <= 100;
+    const int rc_pct = v.rc_signal;   // the range (ELRS widget style) waits for the FC's RSSI setup
     canopy::Figure rc_fig;
     rc_fig.shown = rc_fig.known = true;
-    rc_fig.value = rc ? std::to_string(v.rc_signal) : "--";
+    rc_fig.value = rc ? std::to_string(rc_pct) : "--";
     rc_fig.unit = "% RC";
-    rc_fig.alert = rc && v.rc_signal < 20 ? 2 : rc && v.rc_signal < 40 ? 1 : 0;
+    rc_fig.alert = rc && rc_pct < 20 ? 2 : rc && rc_pct < 40 ? 1 : 0;
     left.figures[2] = rc_fig;
     const bool pack = view_fresh(v.battery_at, t);
     if (pack && v.left >= 0 && v.left <= 100) {
@@ -198,6 +199,11 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     // SAG: how far the cell is under its own 10 s average, full at 0.5 V (ui/hud_battery.cpp)
     if (left.tracks[1].shown && left.tracks[1].label == "SAG")
         left.tracks[1].value = pack && v.cells > 0 ? num("%.2fV", left.tracks[1].level * 0.5f) : "--";
+    // and beside the volts, as "4.10 V -0.18" (no down arrow in the font)
+    if (pack && v.cells > 0 && left.tracks[1].shown && left.tracks[1].label == "SAG")
+        for (auto& f : left.figures)
+            if (f.shown && f.unit == "V" && left.tracks[1].level * 0.5f >= 0.02f)
+                f.unit = num("V -%.2f", left.tracks[1].level * 0.5f);
     const bool sats = view_fresh(v.gps_at, t);
     left.rows[0] = row(canopy::RowIcon::Drone,
                        {{pack && v.mah > 0 ? std::to_string(v.mah) : "--", "mAh"},
