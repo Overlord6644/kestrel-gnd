@@ -238,8 +238,13 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     const bool ant_b = link && v.signal_b >= 0 && v.signal_b <= 100;
     // the two antennas weigh the same: one height for both
     constexpr uint8_t kAntenna = 6;
-    right.tracks[0] = track("ANT A", ant_a ? std::to_string(v.signal_a) + "%" : "--", ant_a, v.signal_a / 100.0f, 0);
-    right.tracks[1] = track("ANT B", ant_b ? std::to_string(v.signal_b) + "%" : "--", ant_b, v.signal_b / 100.0f, 0);
+    // coloured by their own level: the 8812's percent is about dBm + 100, so
+    // red under 20 (-80 dBm, where the low MCS start to break), amber under 35
+    auto ant_alert = [](bool known, int pct) { return !known ? 0 : pct < 20 ? 2 : pct < 35 ? 1 : 0; };
+    right.tracks[0] = track("ANT A", ant_a ? std::to_string(v.signal_a) + "%" : "--", ant_a, v.signal_a / 100.0f,
+                            ant_alert(ant_a, v.signal_a));
+    right.tracks[1] = track("ANT B", ant_b ? std::to_string(v.signal_b) + "%" : "--", ant_b, v.signal_b / 100.0f,
+                            ant_alert(ant_b, v.signal_b));
     right.tracks[0].height = right.tracks[1].height = kAntenna;
     right.tracks[1].segments = right.tracks[0].segments;
     right.rows[0] = row(canopy::RowIcon::Drone,
