@@ -24,7 +24,8 @@
 #include <mutex>
 #include <vector>
 
-#include "base/bus.hpp"
+namespace bus { class Waker; }   // base/bus.hpp: Linux only, and only a pointer here (pcpilot's
+                                 // fpvos_ui.dll builds the tricks on Windows)
 
 namespace motion {
 

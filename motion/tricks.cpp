@@ -1,5 +1,8 @@
 #include "motion/tricks.hpp"
 #include "motion/trick_moves.hpp"
+#ifdef __linux__
+#include "base/bus.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -587,7 +590,9 @@ Tricks& Tricks::get() {
 
 void Tricks::changed() {
     ver_.fetch_add(1, std::memory_order_relaxed);
+#ifdef __linux__
     if (waker_) waker_->poke();
+#endif
 }
 
 void Tricks::watch(bus::Waker* w) {

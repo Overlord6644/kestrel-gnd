@@ -2,11 +2,13 @@
 // that cannot work here gone, the program's rows only where it said it does
 // them, fpvOS's own HUD rows stepped and kept, INFO and RADIO read from the
 // camera's telemetry.
+#include "ui/receiver_rows.hpp"
 #include "wyvern/fpvos/fpvos_menu.hpp"
 #include "ui/controller.hpp"
 #include "ui/menu_rows.hpp"
 
 #include <cmath>
+#include <memory>
 #include <cstdio>
 #include <string>
 #include <unistd.h>
@@ -64,6 +66,9 @@ struct Rig {
         model.backend.controls.clear();
         model.backend.vrx.connected = true;
         fpvos_menu::controls(model.backend, host, options, air);
+        trick_controls(model.backend, 1, 0);   // fpvos_ui.cpp's tricks(): HUD > Trick Score AUTO
+        if (!model.backend.trick_library)      // and its library, handed over at fui_open
+            model.backend.trick_library = std::make_shared<std::vector<TrickLibraryMove>>(1);
         model.side = side;
         model.tab = t;
         return model.rows(now);
@@ -85,7 +90,14 @@ int main() {
         CHECK((r.model.side_tabs() == std::vector<int>{2, 3, 4, 8, 5}));
 
         auto hud = r.tab(0, 2, now, false);
-        CHECK(!row(hud, "bf_osd") && !row(hud, "trick_mode") && !row(hud, "trick_library"));
+        // the trick score on Betaflight (its IMU through wyvern-air), not on ArduPilot
+        CHECK(!row(hud, "bf_osd") && row(hud, "trick_mode") && row(hud, "trick_library"));
+        r.craft.ardupilot = 1;
+        {
+            auto ap = r.tab(0, 2, now, false);
+            CHECK(!row(ap, "trick_mode") && !row(ap, "trick_library"));
+        }
+        r.craft.ardupilot = 0;
         const int ins = index_of(hud, "instruments");
         CHECK(ins >= 0 && index_of(hud, "fpvos_map") == ins + 1 && index_of(hud, "fpvos_map_range") == ins + 2 &&
               index_of(hud, "fpvos_latency") == ins + 3);

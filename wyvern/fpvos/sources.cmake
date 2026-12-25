@@ -23,7 +23,8 @@ set(FPVOS_UI_RECORDING_SOURCES ui_lvgl/view_overlay.cpp ui_lvgl/view_replay_over
 set(FPVOS_UI_DLL_SOURCES
     wyvern/instruments/instruments.cpp wyvern/instruments/ring_map.cpp wyvern/telemetry/craft_view.c wyvern/telemetry/mavlink.c
     base/settings.cpp region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp
-    wyvern/fpvos/view_no_overlay.cpp)
+    wyvern/fpvos/view_no_overlay.cpp
+    motion/tricks.cpp motion/trick_moves.cpp)   # HUD > Trick Score (kestrel-gnd has them in its motion library)
 foreach(f model controller hud_data preferences receiver_controls receiver_rows hud_theme
         menu_rows hud_battery keys arena gallery_stats canopy_slots gallery_strip resources)
     list(APPEND FPVOS_UI_DLL_SOURCES ui/${f}.cpp)

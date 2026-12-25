@@ -14,9 +14,11 @@
 #include "ui/hud_theme.hpp"
 #include "ui/preferences.hpp"
 #include "ui/record_on_arm.hpp"
+#include "ui/trick_score.hpp"
 #include "ui_lvgl/view.hpp"
 
 #include "wyvern/telemetry/craft_view.h"
+#include "wyvern/telemetry/messages.h"
 
 #include <atomic>
 #include <cmath>
@@ -71,6 +73,8 @@ struct Ui {
     uint64_t heard = 0, shown = 0, now = 0;
     std::atomic<uint64_t> frames{0}, frame_at{0};
     uint64_t frames_seen = 0;
+    int tricks_armed = -1;               // the arm state the tricks were last told
+    std::shared_ptr<const std::vector<TrickLibraryMove>> trick_library;
     // fui_latency's: the goggles row's figure
     float lat_ms = -1;
     int lat_quality = 0;
@@ -336,6 +340,8 @@ void flight(const craft_view& v, uint64_t now, BfTelem& t) {
     t.stamp_us = (uint64_t)v.heard_at;
 }
 
+void tricks(Ui& u, const craft_view& v, uint64_t now);
+
 void state(Ui& u, const craft_view& v, uint64_t now) {
     BackendState& b = u.model.backend;
     const uint64_t frame = u.frame_at.load(), frames = u.frames.load();
@@ -360,12 +366,68 @@ void state(Ui& u, const craft_view& v, uint64_t now) {
         u.air.update(b, air, now);
     }
     fpvos_menu::controls(b, u.host, u.options, air);
+    tricks(u, v, now);
     b.link_level = fresh(v.link_at, now) && v.level <= 2 ? v.level : video && now - frame < 400000 ? 0 : -1;
     if (frames != u.frames_seen) {
         u.frames_seen = frames;
         u.model.reveal.picture(now, true, b.link.video_mbps, 0);
     }
     u.model.reveal.tick(now, true);
+}
+
+// HUD > Trick Score (ui/trick_score.hpp, motion/tricks.hpp), as the VRX
+// Pro's app does it (app/ascent_main.cpp): the flight from arming to
+// disarming, the menu's rows, what the view draws, and a new best kept.
+void tricks(Ui& u, const craft_view& v, uint64_t now) {
+    BackendState& b = u.model.backend;
+    auto& t = motion::Tricks::get();
+    const int64_t now_ms = (int64_t)(now / 1000);
+    const int armed = fresh(v.armed_at, now) ? v.armed != 0 : 0;
+    if (armed != u.tricks_armed) {
+        t.set_armed(armed, now_ms);
+        u.tricks_armed = armed;
+    }
+    kestrel_ui::trick_score::controls(b);
+    b.trick_library = u.trick_library;
+    if (u.model.menu_open || u.model.library_open || b.trick_library_stats.empty())
+        kestrel_ui::trick_score::library_stats(b);
+    const motion::TrickView tv = t.view(now_ms);
+    auto& ts = b.tricks;
+    ts.on = tv.on; ts.flying = tv.flying; ts.have_last = tv.have_last; ts.summary = tv.summary;
+    ts.new_best = tv.ended.new_best; ts.stats_page = false;
+    ts.score = tv.score; ts.best = tv.best; ts.tricks = tv.tricks;
+    ts.combo_n = tv.combo_n; ts.combo_mult = motion::TrickScore::mult(std::max(1, tv.combo_n));
+    ts.combo_points = tv.combo_points;
+    ts.last_points = tv.last.points; ts.last_name = tv.have_last ? tv.last.name : "";
+    ts.banked_points = tv.banked_points; ts.banked_n = tv.banked_n;
+    ts.banked_mult = motion::TrickScore::mult(std::max(1, tv.banked_n));
+    ts.score_before = tv.score_before;
+    ts.ended_score = tv.ended.score; ts.ended_tricks = tv.ended.tricks; ts.ended_best_combo = tv.ended.best_combo;
+    ts.best_trick = tv.ended.best_trick;
+    ts.now_ms = now_ms; ts.combo_until_ms = tv.combo_until_ms; ts.combo_ms = motion::TrickScore::kComboMs;
+    ts.last_ms = tv.last_ms; ts.banked_ms = tv.banked_ms; ts.summary_ms = tv.summary_ms;
+    ts.summary_for_ms = motion::Tricks::kSummaryMs;
+    kestrel_ui::trick_score::save(u.settings);   // a new best, the tricks' records
+}
+
+// The trick library's tricks, each flown once for its animation (as
+// app/ascent_main.cpp hands them to the view).
+std::shared_ptr<const std::vector<TrickLibraryMove>> trick_library() {
+    auto lib = std::make_shared<std::vector<TrickLibraryMove>>();
+    for (const auto& m : motion::trick_moves()) {
+        TrickLibraryMove e;
+        char name[48];
+        motion::trick_move_name(m, name, sizeof(name));
+        e.name = name; e.how = m.how; e.reads = m.reads; e.multi = m.multi; e.level = motion::trick_move_level(m);
+        for (int k = 0; k < 3; k++) e.points[k] = motion::trick_move_points(m, k + 1);
+        for (const auto& q : motion::fly_move(m, 60)) {
+            e.poses.insert(e.poses.end(), q.R, q.R + 9);
+            e.poses.insert(e.poses.end(), q.p, q.p + 3);
+            e.poses.insert(e.poses.end(), {q.pitch, q.yaw, q.roll, q.thrust});
+        }
+        lib->push_back(std::move(e));
+    }
+    return lib;
 }
 
 // DVR > Record on Arm (ui/record_on_arm.hpp), on the craft's arm state as
@@ -416,6 +478,8 @@ int fui_open(const char* assets, const char* settings, FuiApply apply, FuiSend s
         m.video.max_exposure = true;
         fpvos_menu::caps(m);
         u.options = fpvos_menu::load(u.settings);
+        kestrel_ui::trick_score::load(u.settings);   // HUD > Trick Score
+        u.trick_library = trick_library();
         u.apply = apply;
         u.apply_ctx = ctx;
         u.model.adjust_rows = [&u](int tab, std::vector<MenuRow>& rows, uint64_t now) {
@@ -430,6 +494,7 @@ int fui_open(const char* assets, const char* settings, FuiApply apply, FuiSend s
                 std::lock_guard<std::mutex> hold(u.lock);
                 return u.air.apply(id, value);
             }
+            if (id == "trick_mode") return kestrel_ui::trick_score::apply(u.settings, value);
             if (fpvos_menu::set_option(u.options, id, value)) {   // fpvOS's own HUD rows
                 fpvos_menu::store(u.settings, u.options);
                 u.settings.flush();
@@ -463,6 +528,17 @@ void fui_telemetry(const uint8_t* p, int n, uint64_t now) {
         Ui& u = *static_cast<Ui*>(ctx);
         u.air.frame(*f);
         if (craft_view_frame(&u.craft, f, (int64_t)u.now)) u.heard++;
+        // HUD > Trick Score: Betaflight's MSP_RAW_IMU, every sample, as
+        // wyvern-air passes it on (its gyro 16.4 a deg/s, the tricks'
+        // default). Not ArduPilot's own RAW_IMU: other units, 10 a second.
+        if (f->id == MSG_RAW_IMU && !u.craft.ardupilot) {
+            int16_t acc[3], gyro[3];
+            for (int i = 0; i < 3; i++) {
+                acc[i] = (int16_t)(f->pay[8 + 2 * i] | f->pay[9 + 2 * i] << 8);
+                gyro[i] = (int16_t)(f->pay[14 + 2 * i] | f->pay[15 + 2 * i] << 8);
+            }
+            motion::Tricks::get().sample_fc((int64_t)u.now, acc, gyro);
+        }
     }, &u);
 }
 

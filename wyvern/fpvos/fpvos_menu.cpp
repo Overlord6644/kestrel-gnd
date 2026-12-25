@@ -187,8 +187,11 @@ void adjust(const Model& m, int tab, std::vector<MenuRow>& rows, const craft_vie
         break;
     case 2: {   // HUD
         // No Betaflight OSD grid in these screens (the camera draws its own
-        // msposd OSD, or none), no trick score.
-        drop(rows, {"bf_osd", "trick_mode", "trick_library"});
+        // msposd OSD, or none). The trick score is there: Betaflight's IMU
+        // through wyvern-air (fpvos_ui.cpp); not on ArduPilot, which sends
+        // no such samples.
+        drop(rows, {"bf_osd"});
+        if (v.ardupilot) drop(rows, {"trick_mode", "trick_library"});
         size_t at = find(rows, "instruments");
         if (at == rows.size()) break;   // the HUD off: nothing to set on it
         std::vector<MenuRow> ours;
