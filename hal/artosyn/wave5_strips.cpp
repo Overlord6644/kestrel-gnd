@@ -1,4 +1,5 @@
 #include "hal/artosyn/wave5_strips.hpp"
+#include "hal/side_bands.hpp"
 #include "hal/video_counts.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -23,6 +24,9 @@ namespace {
 constexpr uint32_t kCidY = V4L2_CID_CODEC_BASE | 0x1f01;
 constexpr uint32_t kCidCb = V4L2_CID_CODEC_BASE | 0x1f02;
 constexpr uint32_t kCidCr = V4L2_CID_CODEC_BASE | 0x1f03;
+// ... and the size its scaler writes them at (kernel patch 0048).
+constexpr uint32_t kCidScaleW = V4L2_CID_CODEC_BASE | 0x1f04;
+constexpr uint32_t kCidScaleH = V4L2_CID_CODEC_BASE | 0x1f05;
 constexpr auto kOut = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
 constexpr auto kCap = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
 // A strip's compressed picture at most, and what may wait for its decoder
@@ -83,17 +87,40 @@ bool StripLayout::make(int n, int ov, uint32_t w, const uint32_t visible[], cons
     if (y > 4320) return false;
     l.h = y;
     l.hp = std::max(hp, y);
-    l.plane[0] = 0;
-    l.plane[1] = w * l.hp;
-    l.plane[2] = w * l.hp + (w / 2) * (l.hp / 2);
-    for (int k = 0; k < n; k++) {
-        l.off[k][0] = l.origin[k] * w;
-        l.off[k][1] = l.plane[1] + l.origin[k] / 2 * (w / 2);
-        l.off[k][2] = l.plane[2] + l.origin[k] / 2 * (w / 2);
+    l.pitch = w;
+    l.place();
+    for (int k = 0; k < n; k++)
         for (int i = 0; i < 3; i++)
             if (l.off[k][i] & 31) return false;
-    }
     *out = l;
+    return true;
+}
+
+void StripLayout::place() {
+    plane[0] = 0;
+    plane[1] = pitch * hp;
+    plane[2] = pitch * hp + (pitch / 2) * (hp / 2);
+    for (int k = 0; k < n; k++) {
+        off[k][0] = origin[k] * pitch + pic_x;
+        off[k][1] = plane[1] + origin[k] / 2 * (pitch / 2) + pic_x / 2;
+        off[k][2] = plane[2] + origin[k] / 2 * (pitch / 2) + pic_x / 2;
+    }
+}
+
+bool StripLayout::add_side_bands() {
+    SideBands b;
+    if (pic_w || !picture_is_4x3(w, h) || !SideBands::of(w, w, &b)) return false;
+    pic_x = b.x;
+    pic_w = b.w;
+    cut = SideBands::strip_cut(w, b.canvas_w);
+    // Two rows past the last strip's: the driver counts whole rows from
+    // column pic_x. And what the recording's encoder reads: the shown rows
+    // rounded up to 16. A multiple of 16: the screen wants its planes at
+    // multiples of 64 bytes.
+    hp = (std::max(hp + 2, cut + ((h - 2 * cut + 15) & ~15u)) + 15) & ~15u;
+    w = b.canvas_w;
+    h -= 2 * cut;
+    place();
     return true;
 }
 
@@ -492,7 +519,7 @@ bool Wave5Strips::alloc_slots(int count) {
     v4l2_format f{};
     f.type = kOut;
     f.fmt.pix_mp.pixelformat = codec_ == VideoCodec::H265 ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264;
-    f.fmt.pix_mp.width = layout_.w;
+    f.fmt.pix_mp.width = layout_.pitch;
     f.fmt.pix_mp.height = layout_.h;
     f.fmt.pix_mp.num_planes = 1;
     f.fmt.pix_mp.plane_fmt[0].sizeimage = bytes;
@@ -532,8 +559,8 @@ bool Wave5Strips::alloc_slots(int count) {
         }
         s.map = static_cast<uint8_t*>(map);
         // Black, for rows no strip writes (none, but a picture given up).
-        memset(s.map, 0x10, (size_t)layout_.w * layout_.hp);
-        memset(s.map + layout_.plane[1], 0x80, (size_t)layout_.w * layout_.hp / 2);
+        memset(s.map, 0x10, (size_t)layout_.pitch * layout_.hp);
+        memset(s.map + layout_.plane[1], 0x80, (size_t)layout_.pitch * layout_.hp / 2);
         uint8_t* const mapped = s.map;
         const int exported = s.fd;
         s.owner = std::shared_ptr<int>(new int(0), [mapped, exported, bytes](int* p) {
@@ -580,6 +607,13 @@ bool Wave5Strips::setup() {
             retry_after_us_ = now + 10000000;
             return false;
         }
+        // 4:3: black at its sides, which only the buffer can have (the screen's
+        // video layer covers all of it) - where the decoder has a scaler.
+        v4l2_queryctrl q{};
+        q.id = kCidScaleW;
+        if (xioctl(dev_[0].fd, VIDIOC_QUERYCTRL, &q) == 0) layout_.add_side_bands();
+        else if (picture_is_4x3(layout_.w, layout_.h))
+            fprintf(stderr, "strips: a 4:3 picture stretched over the screen: no decoder scaler, newer fpvOS needed\n");
         alloc_since_us_ = now;
         // Buffers: one strip being decoded in each decoder, a picture on the
         // screen and the one before it (its scan-out may still read it), one
@@ -609,6 +643,14 @@ bool Wave5Strips::setup() {
             c.value = (int)layout_.off[k][i];
             ok = xioctl(d.fd, VIDIOC_S_CTRL, &c) == 0;
         }
+        if (layout_.pic_w && ok) {
+            c.id = kCidScaleW;
+            c.value = (int)layout_.pic_w;
+            ok = xioctl(d.fd, VIDIOC_S_CTRL, &c) == 0;
+            c.id = kCidScaleH;
+            c.value = (int)d.coded;   // its own rows
+            ok = ok && xioctl(d.fd, VIDIOC_S_CTRL, &c) == 0;
+        }
         v4l2_requestbuffers r{};
         r.type = kCap;
         r.memory = V4L2_MEMORY_DMABUF;
@@ -631,8 +673,10 @@ bool Wave5Strips::setup() {
     }
     printf("strips: %d strips of %ux%u (%d rows past each join) decoded in place into %zu %ux%u buffers "
            "(%.1f MB), %.0f ms after the first strip\n",
-           n_, layout_.w, dev_[0].visible, ov_, slot_.size(), layout_.w, layout_.h,
+           n_, layout_.pitch, dev_[0].visible, ov_, slot_.size(), layout_.w, layout_.h,
            slot_.size() * layout_.bytes() / 1e6, (now - begin_us_) / 1000.0);
+    if (layout_.pic_w)
+        printf("strips: 4:3, %u columns wide at column %u, black at its sides\n", layout_.pic_w, layout_.pic_x);
     return true;
 }
 
@@ -823,14 +867,14 @@ void Wave5Strips::finish(Slot& s) {
     du->has_prime_fd = true;
     du->prime_fd = s.fd;
     du->drm_pixel_format = DRM_FORMAT_YUV420;
-    du->pitches[0] = l.w;
-    du->pitches[1] = du->pitches[2] = l.w / 2;
+    du->pitches[0] = l.pitch;
+    du->pitches[1] = du->pitches[2] = l.pitch / 2;
     for (int i = 0; i < 3; i++) {
-        du->offsets[i] = l.plane[i];
-        du->data[i] = s.map + l.plane[i];
+        du->offsets[i] = l.shown(i);
+        du->data[i] = s.map + l.shown(i);
     }
-    du->linesize[0] = (int)l.w;
-    du->linesize[1] = du->linesize[2] = (int)(l.w / 2);
+    du->linesize[0] = (int)l.pitch;
+    du->linesize[1] = du->linesize[2] = (int)(l.pitch / 2);
     du->frame_ref = s.owner;
     du->buf_epoch = epoch_;
     const SliceTimes* t0 = top.slices.get();
@@ -847,7 +891,7 @@ void Wave5Strips::finish(Slot& s) {
         st->pts = s.pic;
         st->expected = n_;
         for (int k = 0; k < n_; k++) {
-            const uint32_t y = k ? l.origin[k] + (uint32_t)ov_ : 0;
+            const uint32_t y = l.row(k, (uint32_t)ov_);
             const SliceTimes* t = s.t[k].slices.get();
             SliceTimes::Slice& sl = st->s[k];
             sl.row = y;
@@ -872,7 +916,7 @@ void Wave5Strips::finish(Slot& s) {
         st->exposure_us = t0->exposure_us;
         st->air_enc_us = t0->air_enc_us;
         st->pic_rows = l.h;
-        if (n_ > 1) st->split_row.store(l.origin[1] + (uint32_t)ov_);
+        if (n_ > 1) st->split_row.store(l.row(1, (uint32_t)ov_));
         st->key = key;
         st->pts = s.pic;
         st->complete.store(true);

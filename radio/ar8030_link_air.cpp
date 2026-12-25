@@ -24,7 +24,7 @@ void Ar8030Link::publish_air_info() {
     model_.air_info(a);
 }
 
-const Ar8030Link::AirCap Ar8030Link::kAirCaps[16] = {
+const Ar8030Link::AirCap Ar8030Link::kAirCaps[18] = {
     { kAirFeatLatInfo,      "air-timing",    "Air Timing" },
     { kAirFeatApClock,      "radio-clock",   "Radio Clock" },
     { kAirSaidFrameClock,   "frame-clock",   "Frame Clock" },
@@ -35,7 +35,9 @@ const Ar8030Link::AirCap Ar8030Link::kAirCaps[16] = {
     { kAirFeatMaxBw,        "bandwidth-cap", "Bandwidth Cap" },
     { kAirFeat864p120,      "864p120",       "864p120" },
     { kAirFeat864p144,      "864p144",       "864p144" },
+    { kAirFeat1080p120,     "1080p120",      "1080p120" },
     { kAirFeat720p90,      "720p90",       "720p90" },
+    { kAirFeat50fps,        "50fps",         "50 fps" },
     { kAirFeatPwrLvl,       "power-levels",  "TX Power Levels" },
     { kAirFeatPwr400,       "power-400",     "TX Power 400mW" },
     { kAirFeatMaxExp,       "exposure-cap",  "Exposure Cap" },
@@ -45,7 +47,7 @@ const Ar8030Link::AirCap Ar8030Link::kAirCaps[16] = {
 
 std::vector<std::string> Ar8030Link::cap_names(const AirInfo &a) {
     std::vector<std::string> out;
-    const uint16_t have = (uint16_t)(a.feat | a.said);
+    const uint32_t have = a.feat | a.said;
     for (const auto &c : kAirCaps) if (have & c.bit) out.push_back(c.name);
     return out;
 }
@@ -70,6 +72,7 @@ void Ar8030Link::clear_air_info() {
         air_modes_said_ = false;
         air_modes_ = 0;
         air_fov_said_ = false;
+        std::memset(air_fov_, 0, sizeof(air_fov_));   // the same list, said again, is news
         model_.update_unit([&](air::UnitState &a) {
             a.modes_said = false; a.video_modes = 0; std::memset(a.mode_fov, 0, sizeof(a.mode_fov));
         });
@@ -80,16 +83,23 @@ void Ar8030Link::clear_air_info() {
 void Ar8030Link::check_air_modes() {
     // Not before it has said what it is (its info can come first).
     if (!air_ver_seen_) return;
-    const uint16_t have = air_kestrel_ ? (uint16_t)(air_feat_ | air_info_feat_) : 0;
-    const uint16_t known = air_info_seen_ ? 0xffff : 0x00ff;
+    const uint32_t have = air_kestrel_ ? air_feat_ | air_info_feat_ : 0;
+    // Its header's bits, and once its info came those too; the stock app, which
+    // sends none, has no 1080p120 and no 50 fps.
+    const uint32_t known = air_info_seen_ ? 0xffffffff : 0x00ff | (air_kestrel_ ? 0 : kAirFeat1080p120 | kAirFeat50fps);
     // The modes its info lists, where it lists them (modes=): it runs no other.
     const bool said = air_modes_said_;
     const uint32_t modes = air_modes_;
     for (int i = 0; i < sky::kFpvModeCount; i++) {
         const sky::VideoMode &m = sky::kFpvModes[i];
         if (m.w != sky_cfg.ch0_w || m.h != sky_cfg.ch0_h || m.fps != sky_cfg.ch0_fps) continue;
-        if (said ? (modes >> i & 1) : !(m.need & known & ~have)) break;
-        const int d = said ? sky::fallback_mode_index(modes, m.w, m.h) : sky::default_fpv_mode_index();
+        // A 4:3 one only where its info lists it, once that has come; the stock
+        // app, which sends none, has no 4:3 picture.
+        const bool four_three = m.need & kAirFeat4x3;
+        if (four_three ? (modes >> i & 1) || (air_kestrel_ && !air_info_seen_)
+                       : said ? (modes >> i & 1) : !(m.need & known & ~have)) break;
+        int d = said || four_three ? sky::fallback_mode_index(modes, m.w, m.h) : sky::default_fpv_mode_index();
+        if (d < 0 && !said) d = sky::default_fpv_mode_index();
         if (d < 0) break;
         printf("ar8030: the air unit has no %s: asking for %s\n", m.name, sky::kFpvModes[d].name);
         model_.update_camera([&](air::CameraState& c) { c.video_mode = d; c.mode_n++; });
@@ -1102,20 +1112,28 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
     // The modes it runs, where its info lists them (modes=, the P1 Air): the
     // Video Mode row offers only those, and a stored one it lacks is asked
     // again as one of them (check_air_modes, below).
-    bool modes_changed = false;
+    bool modes_changed = false, has_4x3 = false;
     {
         bool said = false;
         std::string list;
         for (const auto &e : kv)
             if (e.first == "modes") { said = true; list = e.second; }
-        const uint32_t modes = said ? sky::modes_of(list) : 0;
+        // Its 4:3 modes, listed apart (4x3=) whether it lists the others or not.
+        std::string list43;
+        for (const auto &e : kv)
+            if (e.first == "4x3") list43 = e.second;
+        uint32_t of43 = 0;
+        for (int i = 0; i < sky::kFpvModeCount; i++)
+            if (sky::kFpvModes[i].need & kAirFeat4x3) of43 |= 1u << i;
+        has_4x3 = sky::modes_of(list43) & of43;
+        const uint32_t modes = (said ? sky::modes_of(list) & ~of43 : 0) | (sky::modes_of(list43) & of43);
         if (said != air_modes_said_ || modes != air_modes_) {
             air_modes_said_ = said;
             air_modes_ = modes;
             modes_changed = true;
             model_.update_unit([&](air::UnitState &a) { a.modes_said = said; a.video_modes = modes; });
-            printf("ar8030: the air unit's video modes: %s\n",
-                   said ? list.c_str() : "those its features give");
+            printf("ar8030: the air unit's video modes: %s, 4:3 %s\n",
+                   said ? list.c_str() : "those its features give", has_4x3 ? list43.c_str() : "none");
         }
     }
     // Each mode's field of view (fov=): the Video Mode row shows it by the name.
@@ -1133,21 +1151,23 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
             if (!list.empty()) printf("ar8030: the air unit's fields of view: %s\n", list.c_str());
         }
     }
-    // The modes it says it has beyond its header's bits (864p144): the Video
-    // Mode row offers them, and a stored one it lacks goes back to the default.
+    // The modes it says it has beyond its header's bits (864p144, 1080p120, 50 fps, 4:3): the
+    // Video Mode row offers them, and a stored one it lacks goes back to the default.
     {
         static_assert(kAirFeatStrips == air::kFeatStrips, "the canopy menu lists Strips by this bit");
-        uint16_t xf = 0;
+        uint32_t xf = has_4x3 ? kAirFeat4x3 : 0;
         uint32_t camlock_mfps = 0;
         for (const auto &e : kv) {
             if (e.first == "864p144" && e.second == "1") xf |= kAirFeat864p144;
+            if (e.first == "1080p120" && e.second == "1" && shows_1080p120_) xf |= kAirFeat1080p120;
             if (e.first == "720p90" && e.second == "1") xf |= kAirFeat720p90;
+            if (e.first == "50fps" && e.second == "1") xf |= kAirFeat50fps;
             if (e.first == "pwr400" && e.second == "1") xf |= kAirFeatPwr400;
             if (e.first == "maxexp" && e.second == "1") xf |= kAirFeatMaxExp;
             if (e.first == "antiflicker" && e.second == "1") xf |= kAirFeatAntiFlicker;
             // camlock=F: the fastest its camera is held at in the mode it
             // runs now, fps. Kept for the display (Refresh Sync LEAD); no
-            // feature bit - the sixteen are taken - but air_camlock_.
+            // feature bit but air_camlock_.
             if (e.first == "camlock") {
                 const double fps = strtod(e.second.c_str(), nullptr);
                 if (fps > 10 && fps < 1000) camlock_mfps = (uint32_t)(fps * 1000 + 0.5);
@@ -1165,7 +1185,7 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
             const bool new_antiflicker = (xf & kAirFeatAntiFlicker) &&
                                          (first || !(air_info_feat_ & kAirFeatAntiFlicker));
             air_info_feat_ = xf;
-            const uint16_t f = air_kestrel_ ? (uint16_t)(air_feat_ | xf) : 0;
+            const uint32_t f = air_kestrel_ ? air_feat_ | xf : 0;
             model_.update_unit([&](air::UnitState &a) { a.features = f; });
             check_air_modes();
             if (pwr) refit_air_power();   // 400 mW chosen: held to 316 until it says it takes it
@@ -1258,8 +1278,8 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
         std::lock_guard<bus::PiMutex> g(air_info_mtx_);
         // For the INFO tab's capabilities: 864p144 as the info says it now; a
         // readout said once in this link stays said (a new mode's comes late).
-        air_info_.said = (uint16_t)((air_info_.said & ~kAirInfoFeats) | air_info_feat_ |
-                                    (air_readout_us_ ? kAirSaidSensorTiming : 0));
+        air_info_.said = (air_info_.said & ~kAirInfoFeats) | air_info_feat_ |
+                         (air_readout_us_ ? kAirSaidSensorTiming : 0u);
         same = got.kv_n == air_info_.kv_n;
         for (int i = 0; same && i < got.kv_n; i++)
             same = strcmp(got.kv[i].key, air_info_.kv[i].key) == 0 && strcmp(got.kv[i].value, air_info_.kv[i].value) == 0;
@@ -1329,7 +1349,7 @@ void Ar8030Link::note_air_announce(bool ka, uint8_t proto, uint8_t feat) {
     ka_hs_feat_ = -1;
     model_.update_unit([&](air::UnitState &a) {
         a.max_bw = ka && (feat & kAirFeatMaxBw);
-        a.features = ka ? (uint16_t)(feat | air_info_feat_) : 0;
+        a.features = ka ? feat | air_info_feat_ : 0;
         a.stock = !ka;
     });
     // The mode pushed at link-up, if this air unit does not have it (864p120

@@ -7,7 +7,10 @@
 // the planes are tall enough for every coded row, and layouts the decoders
 // could not share are refused.
 #include "hal/artosyn/wave5_strips.hpp"
+#include "hal/side_bands.hpp"
+#include <cmath>
 #include <cstdio>
+#include <vector>
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 int main() {
@@ -44,6 +47,62 @@ int main() {
         hal::StripLayout l;
         CHECK(hal::StripLayout::make(2, 16, 1536, v, c, &l) && l.h == 864 && l.origin[1] == 416);
     }
+    // 4:3 pictures: narrower in a buffer that fills the 16:9 screen, black at
+    // both sides alike. Each strip written as its decoder does (its coded rows,
+    // the later strip over the one above), then every pixel looked at.
+    const struct { uint32_t w, h, pw, cw, ch; } p43[] = {{1408, 1056, 1024, 1408, 1048}, {1152, 864, 768, 1024, 864}, {960, 720, 704, 960, 712}};
+    for (const auto& p : p43)
+        for (int n = 2; n <= 4; n++) {
+            // As kestrel-air cuts them: rows of 64 shared out, the top ones more.
+            uint32_t visible[4], coded[4], top = 0;
+            const uint32_t rows = (p.h + 63) / 64;
+            for (int k = 0; k < n; k++) {
+                const uint32_t r = rows / n + (uint32_t(k) < rows % n), end = k == n - 1 ? p.h : top + r * 64;
+                visible[k] = end + (k < n - 1 ? ov : 0) - (k ? top - ov : 0);
+                coded[k] = (visible[k] + 7) / 8 * 8;
+                top += r * 64;
+            }
+            hal::StripLayout l;
+            CHECK(hal::StripLayout::make(n, ov, p.w, visible, coded, &l));
+            CHECK(l.pic_w == 0 && l.h == p.h);
+            CHECK(l.add_side_bands());
+            CHECK(!l.add_side_bands());   // once
+            CHECK(l.pitch == p.w && l.w == p.cw && l.h == p.ch && l.pic_w == p.pw && l.h + 2 * l.cut == p.h);
+            CHECK(l.h <= 1080 && l.pic_x * 2 + l.pic_w == l.w);   // the same black at both sides, none above or below
+            const double shape = double(l.pic_w) / l.w * 16 / 9;
+            CHECK(std::fabs(shape / (4 / 3.0) - 1) < 0.031);
+            CHECK(l.hp % 16 == 0 && l.hp >= l.cut + ((l.h + 15) & ~15u));   // what the recording's encoder reads
+            for (int i = 0; i < 3; i++) CHECK(l.plane[i] % 64 == 0 && l.shown(i) % 64 == 0);   // the screen's planes
+            std::vector<uint8_t> buf(l.bytes(), 0xff);
+            for (int k = 0; k < n; k++)
+                for (int i = 0; i < 3; i++) {
+                    const uint32_t pitch = i ? l.pitch / 2 : l.pitch, w = i ? l.pic_w / 2 : l.pic_w, r = i ? coded[k] / 2 : coded[k];
+                    CHECK(!(l.off[k][i] & 31));
+                    // The driver's own check: whole rows from the first byte.
+                    CHECK(size_t(l.off[k][i]) + size_t(pitch) * r <= l.bytes());
+                    for (uint32_t y = 0; y < r; y++)
+                        for (uint32_t x = 0; x < w; x++) buf[l.off[k][i] + size_t(y) * pitch + x] = uint8_t(k);
+                }
+            bool black = true, whole = true;
+            for (int i = 0; i < 3; i++) {
+                const uint32_t d = i ? 2 : 1, pitch = l.pitch / d;
+                for (uint32_t y = 0; y < l.h / d; y++)
+                    for (uint32_t x = 0; x < l.w / d; x++) {
+                        const uint8_t v = buf[l.shown(i) + size_t(y) * pitch + x];
+                        const bool in = x >= l.pic_x / d && x < (l.pic_x + l.pic_w) / d;
+                        if (!in && v != 0xff) black = false;
+                        if (in && v == 0xff) whole = false;
+                    }
+            }
+            CHECK(black);
+            CHECK(whole);
+            CHECK(l.row(0, ov) == 0 && l.row(1, ov) == visible[0] - ov - l.cut);
+            CHECK(hal::has_black_sides(l.w, l.h) && !hal::picture_is_4x3(l.w, l.h));
+        }
+    // 16:9 pictures stay as they are, and are not taken for such a buffer.
+    for (auto [w, h] : {std::pair<uint32_t, uint32_t>{1920, 1080}, {1536, 864}, {1280, 720}, {1408, 1056}, {960, 720}, {640, 480}}) {
+        CHECK(!hal::has_black_sides(w, h));
+    }
     // Refused: one strip, odd rows, an odd overlap, a width whose chroma rows
     // break the alignment, a strip that is all overlap, fewer coded rows
     // than shown.
@@ -75,7 +134,7 @@ int main() {
         CHECK(f.never_started(3));
     }
     if (fails) return 1;
-    std::puts("wave5 strips: 2/3/4 strips stack to 1080 rows in one buffer, every plane aligned, bad layouts refused; "
+    std::puts("wave5 strips: 2/3/4 strips stack to 1080 rows in one buffer, every plane aligned, 4:3 between black sides, bad layouts refused; "
               "a count that never starts is given up on at its third set-up");
     return 0;
 }

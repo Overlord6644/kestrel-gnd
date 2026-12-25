@@ -52,6 +52,8 @@ struct VideoCaps {
     bool max_exposure = false;   // the air unit takes a cap on its exposure while it runs
     bool anti_flicker = false;
     bool scene = true;           // the camera has scenes (not the P1 Air)
+    bool aspect = false;         // the camera has a 4:3 picture too
+    bool field_of_view = false;  // the air unit says how much of its camera's picture each mode shows
 };
 // What the RADIO tab lists.
 struct RadioCaps {
@@ -80,6 +82,7 @@ struct AnalogCaps {
     bool on = false;             // the box is the analog receiver now
     bool hold_antenna = false;   // its radio image can hold one antenna (Antenna)
     bool diversity = false;      // its radio image can switch the antenna per line (Diversity)
+    bool fusion = false;         // the pair stream's radio image is installed (Antennas)
     bool hue = true;             // Hue: not on a picture locked as PAL (its phase errors cancel)
 };
 // The menu one receiver shows: what its tabs offer, and how its rows take a

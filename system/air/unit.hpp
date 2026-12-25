@@ -1,6 +1,7 @@
 #pragma once
 // The air unit as a whole: what it is and runs, its state, its standby mode,
 // its flight logs.
+#include <vector>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -24,7 +25,7 @@ struct Info {
     uint8_t feat = 0;
     // What it has beyond those bits, as it shows it: kAirFeat864p144
     // (its info), kAirSaidFrameClock, kAirSaidSensorTiming.
-    uint16_t said = 0;
+    uint32_t said = 0;
     // kestrel-air's info (0x50): its "key=value" lines, as many as fit (keys
     // to 15 characters, values to 63).
     static constexpr int kMaxKv = 24;
@@ -33,7 +34,7 @@ struct Info {
     Kv kv[kMaxKv] = {};
     // What it has on, by name (Radio Clock, Frame Clock...): its feature bits
     // and what it said, as the radio names them.
-    static constexpr int kMaxCaps = 12;
+    static constexpr int kMaxCaps = 18;
     int caps_n = 0;
     char caps[kMaxCaps][24] = {};
     std::string get(const char *k) const {
@@ -73,22 +74,60 @@ inline uint16_t cam_settings_of(const std::string &list) {
     return m;
 }
 
+// The feature bit (= Ar8030Link::kAirFeat4x3) of an air unit whose info lists
+// 4:3 live views (4x3=): VIDEO > Aspect Ratio is listed, and the modes that need
+// it are the 4:3 ones.
+static const uint32_t kFeat4x3 = 0x10000;
+
 // Whether the Video Mode list's mode i, which takes the feature bits `need`
 // (sky::VideoMode), is one the air unit runs: one its info lists where it lists
-// them (UnitState::modes_said, video_modes), else one its features give - stock
-// and any air unit those needing none, kestrel-air those its bits say.
-inline bool video_mode_offered(bool modes_said, uint32_t modes, uint16_t features, int i, uint16_t need) {
-    if (modes_said) return i >= 0 && i < 32 && (modes >> i & 1);
+// them (UnitState::modes_said, video_modes; the 4:3 ones always), else one its
+// features give - stock and any air unit those needing none, kestrel-air those
+// its bits say.
+inline bool video_mode_offered(bool modes_said, uint32_t modes, uint32_t features, int i, uint32_t need) {
+    if (modes_said || (need & kFeat4x3)) return i >= 0 && i < 32 && (modes >> i & 1);
     return (need & ~features) == 0;
+}
+
+// A mode of the radio's table (sky::menu_modes) as a menu takes it, at its index
+// there: its name, the feature bits it takes (0: any air unit), its real rate
+// and the size Video Mode names it by ("1080p").
+struct VideoMode {
+    std::string name;
+    uint32_t need = 0;
+    int fps = 0;
+    std::string size;
+    bool is_4x3() const { return need & kFeat4x3; }
+};
+// The sizes, in Video Mode's order, largest first.
+static const char* const kVideoSizes[] = {"1080p", "864p", "720p"};
+// The mode Aspect Ratio takes a size to: the fastest `offered` one of that shape,
+// up to 120 fps (864p144 shows less of the camera's width: 80% for 97%). -1: none.
+template <class Offered>
+int mode_for_size(const std::vector<VideoMode>& list, const std::string& size, bool four_three, Offered offered) {
+    int best = -1;
+    for (int i = 0; i < (int)list.size(); i++)
+        if (list[i].size == size && list[i].is_4x3() == four_three && list[i].fps <= 120 && offered(i) &&
+            (best < 0 || list[i].fps > list[best].fps)) best = i;
+    return best;
+}
+// The mode for the other shape: of the same size where the air unit has it, else
+// the largest it has. -1: none.
+template <class Offered>
+int mode_for_aspect(const std::vector<VideoMode>& list, bool four_three, const std::string& size, Offered offered) {
+    int m = mode_for_size(list, size, four_three, offered);
+    for (const char* s : kVideoSizes) if (m < 0) m = mode_for_size(list, s, four_three, offered);
+    return m;
 }
 
 struct UnitState {
     Info info;
-    uint16_t features = 0;     // kestrel-air's feature bits and its info's (0: none or stock)
+    uint32_t features = 0;     // kestrel-air's feature bits and its info's (0: none or stock)
     uint16_t cam_settings = kCamAll;   // the camera rows it applies (CamSetting)
     // The Video Mode list's modes it runs, bit i for the list's mode i
     // (sky::kFpvModes), where its info lists them (modes=, the P1 Air).
-    // Where it does not, the modes its features give (video_mode_offered).
+    // Where it does not, the modes its features give (video_mode_offered). The
+    // 4:3 ones its info lists (4x3=) are always here.
     bool modes_said = false;
     uint32_t video_modes = 0;
     // Each list mode's field of view, where its info says it (fov=): the

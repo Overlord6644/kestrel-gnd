@@ -98,6 +98,16 @@ Mode then offers every mode seen, the unlisted ones included (the screen is
 allowed them at start), and hides listed ones that were not seen; Screen Mode
 itself stays as it was. Arming stops it, nothing saved.
 
+### Goggles with a built-in panel
+
+The Ascent Goggles CX10 and the VR04 HD and HD Pro have one fixed panel,
+1920x1080 at 60 Hz, that sends no EDID ID. The board gives it a fixed one
+(bsp/ascent_board.hpp), so its calibration and Refresh Sync choice are kept
+like any screen's; the one mode it takes is the one step. FOLLOW is tried on
+the VR04 HD, whose panel is on the DSI itself. On the CX10 and the HD Pro the
+panel is behind a bridge: the CX10's loses lock when the pixel clock moves,
+the HD Pro's is not tested, so there FOLLOW is not offered and AUTO is LEAD.
+
 ## Back held 8 s: a screen that shows nothing
 
 On every receiver with an HDMI output, Back held 8 s on the front panel sends
@@ -140,6 +150,10 @@ is not enough:
   else LEAD (which holds wherever a mode is in step, and does nothing
   elsewhere). Calibration leaves the screen on AUTO.
 - FOLLOW is still tested in calibration (in the fastest listed mode).
+- LEAD also holds a camera at half the screen's rate or less: a Lite's 1080p50
+  or 720p50 on a 100 Hz screen, each picture shown exactly twice (60 fps there
+  is shown unevenly). Calibration with such a camera leaves the fastest mode in
+  step with it, 100 Hz and not 120.
 - Where LEAD cannot hold, its help names the camera rates it could hold at on
   this screen ("in step at 60 or 120 fps: VIDEO > Video Mode").
 
@@ -153,7 +167,8 @@ it; how it moves the screen differs:
 - AR9311s: the pixel clock trimmed (display/clock_lock.hpp). AUTO, where
   calibration saw it, runs it, and LEAD where the trim is pinned at its
   limit (a camera more than ~0.25% off the refresh) and LEAD can hold - a
-  100 fps camera on 720p100, say. Out of FOLLOW the trim is never moved:
+  100 fps camera on 720p100, say - or where the screen shows each picture
+  several times, which the trim does not hold: 50 fps on 100 Hz. Out of FOLLOW the trim is never moved:
   held where it is, and none at all at start where FOLLOW will not run. No
   trial on picking it: calibration already saw it steady.
 

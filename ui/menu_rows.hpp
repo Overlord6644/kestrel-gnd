@@ -67,7 +67,7 @@ bool set_display_choice(UiPreferences& p, const std::string& id, int choice);
 // region's from region_choices (ui/region_controls.hpp).
 std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPreferences& p = {}, const HudCaps& hud = {});
 
-// VIDEO: Video Mode, Max Bitrate, [Strips, Max Exposure, Anti-Flicker], then
+// VIDEO: Video Mode, [Aspect Ratio, Field of View], Max Bitrate, [Strips, Max Exposure, Anti-Flicker], then
 // the camera's: Rotate, [Scene], EV, White Balance, Saturation, Contrast,
 // Sharpness, 3D DNR, Focus Mode. All external; their ids are their names.
 std::vector<MenuRow> video_rows(const VideoCaps& caps);
@@ -89,8 +89,8 @@ std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p = {});
 // Colour Temperature, Tint, Level Colour Fix, Sharpness, Noise Reduction,
 // Colour, Flip, Aspect Ratio, Display, Preset, Save Preset, Load Preset,
 // Reset Picture; RADIO (1) its radio - Receiver, Channel, Frequency, Fine Tune,
-// [Antenna], [Diversity], Gain, Narrow Filter, Weak Signal Assist, Fade
-// Hold; INFO (6) its signal -
+// [Antenna], [Diversity], [Antennas], Gain, Narrow Filter, Weak Signal
+// Assist, Fade Hold; INFO (6) its signal -
 // Signal, Antenna Use, Drops, Colour Burst. All external: the receiver makes
 // them (the VRX Pro's hud/analog_rows). Ids: analog_rx, analog_channel,
 // analog_freq, analog_ant, analog_std, analog_sharp, analog_nr,

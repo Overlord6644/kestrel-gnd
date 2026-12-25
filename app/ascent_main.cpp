@@ -600,7 +600,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // patch 0037), the live decoder letting go of the hardware meanwhile.
         // Not offered (VIDEO > Strips not listed) without the patch.
         // Nor where the screen cannot shrink (720p100/120): the strips'
-        // decoders write the whole picture at its own size.
+        // decoders write the whole picture at its own size. Nor at a Picture
+        // Size under 100%, for the same reason: the picture would stay full
+        // size under the smaller UI.
         const display::AscentMode screen_mode{o.platform.display_height,o.platform.display_hz};
         // Recordings of the stream as it comes in a camera mode the codec has
         // no time to encode beside the live picture (1080p100).
@@ -608,6 +610,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         if (!screen_mode.scales_down())
             printf("strips: not offered at %s (whole pictures, the decoder shrinking them to the screen)\n",
                    screen_mode.name().c_str());
+        else if (o.platform.picture_scale<100)
+            printf("strips: not offered at Picture Size %d%% (whole pictures, the decoder shrinking them)\n",
+                   o.platform.picture_scale);
         else if (hal::Wave5Strips::available(o.platform.decoder_device)) {
             const std::string device=o.platform.decoder_device;
             // Their joined pictures recorded as the whole ones are - the air
@@ -711,12 +716,10 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         stats.screen_mode(screen_w, screen_h, float(mode.current.hz));
         dvr::StreamPlayer::State playback;
         uint64_t playback_checked=0;
-        std::vector<kestrel_ui::ReceiverControls::VideoMode> video_modes;
-        for(int i=0;i<sky::kFpvModeCount;i++) video_modes.push_back({sky::kFpvModes[i].name,sky::kFpvModes[i].need});
         // The menu's rows of this receiver's own (app/ascent_controls.hpp,
         // the UI simulator's too).
         ascent::Controls controls(radio_model.camera(),radio_model.encoder(),radio_model.air_radio(),radio_model.air_unit(),radio_model.radio(),
-                                  std::move(video_modes));
+                                  sky::menu_modes());
         std::vector<kestrel_ui::ReceiverChoice> screen_choices;
         // Auto first, as on the VRX Pro: for a screen that can be told from
         // another (its mode is saved by its ID).
@@ -1190,7 +1193,14 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // on the screen: the idle status shows, not RECEIVING VIDEO.
             if(video.rejected_us && now>=video.rejected_us && now-video.rejected_us<2000000)
                 model.backend.media.video_stamp_us=0;
-            model.backend.video = {video.stamp_us, video.width, video.height, video.fps, video.latency_ms, -1};
+            model.backend.video = {};
+            model.backend.video.stamp_us = video.stamp_us;
+            model.backend.video.width = video.width;
+            model.backend.video.height = video.height;
+            model.backend.video.fps = video.fps;
+            model.backend.video.camera_lines = g_camera_lines.load(std::memory_order_relaxed);
+            model.backend.video.camera_fps = g_camera_fps.load(std::memory_order_acquire);
+            model.backend.video.latency_ms = video.latency_ms;
             model.backend.video.nslices = std::min(video.nslices, int(model.backend.video.slice_ms.size()));
             for (int k = 0; k < model.backend.video.nslices; k++) model.backend.video.slice_ms[size_t(k)] = video.slice_ms[k];
             if (const auto timing = radio_model.timing().state(); timing.air_delay_valid)

@@ -55,10 +55,25 @@ struct StripLayout {
     uint32_t origin[kMax] = {};
     uint32_t off[kMax][3] = {};   // Y, Cb, Cr byte offsets of strip k's planes
     uint32_t plane[3] = {};       // the whole picture's Y, Cb, Cr offsets
-    size_t bytes() const { return (size_t)w * hp * 3 / 2; }
+    uint32_t pitch = 0;           // a row of the buffer: w, or more (add_side_bands)
+    // A 4:3 picture's black sides (add_side_bands): its pic_w columns from
+    // column pic_x of the buffer, its first cut rows not shown (nor its last);
+    // pic_w 0 where the picture is all of it.
+    uint32_t pic_x = 0, pic_w = 0, cut = 0;
+    size_t bytes() const { return (size_t)pitch * hp * 3 / 2; }
+    // The first shown row of strip k in the picture shown (ov rows past each join).
+    uint32_t row(int k, uint32_t ov) const { return k ? origin[k] + ov - cut : 0; }
+    uint32_t shown(int plane_i) const { return plane[plane_i] + (plane_i ? cut / 2 * (pitch / 2) : cut * pitch); }
     // false where the strips cannot share a buffer (odd rows, a width the
     // planes' 32-byte alignment does not allow, nothing shown).
     static bool make(int n, int ov, uint32_t w, const uint32_t visible[], const uint32_t coded[], StripLayout* out);
+    // The same strips in a buffer that fills a 16:9 screen (hal/side_bands):
+    // each decoder writes its strip pic_w wide, its rows as they are, and w x h
+    // is what is shown. false, the layout unchanged, where it is not 4:3.
+    bool add_side_bands();
+
+private:
+    void place();
 };
 
 // Strips the decoder has no memory for. Each strip is a decoder of its own

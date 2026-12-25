@@ -35,15 +35,30 @@ protected:
     bus::Waker* w_ = nullptr;
 };
 // The UI simulator's P1 Air in 720p100 (sim::Scene::p1_fov), or not: its
-// modes and fields of view by sky::kFpvModes' indices (720p90 1, 720p100 2,
-// 1080p60 5) - the same on both engines' tools.
+// modes and fields of view by sky::kFpvModes' indices (720p90 2, 720p100 3,
+// 1080p60 7) - the same on both engines' tools.
 inline void sim_p1_fov(air::CameraState& c, air::UnitState& u, bool on) {
     u.modes_said = on;
-    u.video_modes = on ? (1u << 1 | 1u << 2 | 1u << 5) : 0;
+    u.video_modes = on ? (1u << 2 | 1u << 3 | 1u << 7) : 0;
     std::memset(u.mode_fov, 0, sizeof(u.mode_fov));
-    if (on) { u.mode_fov[1] = 67; u.mode_fov[2] = 67; u.mode_fov[5] = 100; }
+    if (on) { u.mode_fov[2] = 67; u.mode_fov[3] = 67; u.mode_fov[7] = 100; }
     c.mode_n = on ? 1 : 0;
-    c.video_mode = on ? 2 : -1;
+    c.video_mode = on ? 3 : -1;
+}
+// An Ascent Lite+ as kestrel-air says it (its feature bits, its info's 4x3=
+// and fov=), in the mode of sky::kFpvModes' index `mode` (-1: no such unit):
+// 1080p50 6, 1080p120 9, or in 4:3 1056p120 17 (720p120 is 13, 864p120 14,
+// 1056p100 16).
+inline void sim_lite_plus(air::CameraState& c, air::UnitState& u, int mode) {
+    const bool on = mode >= 0;
+    u.features = on ? air::kFeat4x3 | 0x60140 : 0;
+    u.modes_said = false;
+    u.video_modes = on ? 1u << 13 | 1u << 14 | 1u << 16 | 1u << 17 : 0;
+    const uint8_t fov[] = {100, 100, 0, 100, 97, 80, 100, 100, 100, 97, 0, 0, 0, 73, 73, 0, 73, 73};
+    std::memset(u.mode_fov, 0, sizeof(u.mode_fov));
+    if (on) std::memcpy(u.mode_fov, fov, sizeof(fov));
+    c.mode_n = on ? 1 : 0;
+    c.video_mode = mode;
 }
 struct FakeCamera : Fake<air::Camera> {
     Ticket set(air::CameraField, int v) override { return ask(v); }

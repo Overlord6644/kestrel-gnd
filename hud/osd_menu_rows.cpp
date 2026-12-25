@@ -221,6 +221,7 @@ kestrel_ui::AnalogCaps OSD::analog_caps() const {
     caps.on = analog_on();
     caps.hold_antenna = analog_.can_hold_antenna;
     caps.diversity = analog_.can_diversity;
+    caps.fusion = analog_.can_fusion;
     caps.hue = !(analog_.pal && analog_.locked);
     return caps;
 }
@@ -245,12 +246,14 @@ void OSD::prefs_take(const kestrel_ui::UiPreferences& p) {
 // The VIDEO tab's rows (ui/menu_rows.hpp): each where both ends can have it,
 // Scene not where the air unit does not apply it (the P1 Air).
 kestrel_ui::VideoCaps OSD::video_caps() const {
-    const uint16_t feat = air_feat_.load();
+    const uint32_t feat = air_feat_.load();
     kestrel_ui::VideoCaps caps;
     caps.strips = feat & kAirStripsFeat;
     caps.max_exposure = feat & kAirMaxExpFeat;
     caps.anti_flicker = feat & kAirAntiFlickerFeat;
     caps.scene = cam_row_ok(2);
+    caps.aspect = feat & air::kFeat4x3;
+    caps.field_of_view = ui_.backend.controls.count("Field of View");   // receiver_controls lists it
     return caps;
 }
 
@@ -497,7 +500,7 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         // The camera's rate on no listed mode, but on an unlisted one: say so -
         // the smooth way on screens that take no Refresh Sync (with LEAD on it).
         const int fps = g_camera_fps.load(std::memory_order_relaxed);
-        if (dev && dev->has_output() && fps > 0 && (int)dev->mode().hz != fps) {
+        if (dev && dev->has_output() && fps > 0 && !display::in_step(dev->mode().hz, fps)) {
             bool listed = false;
             for (const ScreenModeOpt& o : modes)
                 if (!o.unlisted && o.hz == fps && o.h == dev->mode().h) listed = true;
