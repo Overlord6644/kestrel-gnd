@@ -173,6 +173,8 @@ struct Readings {
     bool have_mode = false; std::string mode;
     // The flight pack's warning (ui/hud_battery.hpp: pack_alert, pack_blink_dim).
     int batt_alert = 0; bool batt_blink = false;
+    // The sag warning (CellSag::warning): 1 colours the SAG track.
+    int sag_alert = 0;
     float cell_level = 0, sag_level = 0;     // cell_level(), CellSag::level()
     int dist_m = -1;                         // the link's ranging, -1 none
     float snr_db = -1;                       // the video link's SNR, -1 none

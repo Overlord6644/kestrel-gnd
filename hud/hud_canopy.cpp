@@ -237,12 +237,14 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     char buf[64];
 
     // The flight pack as every receiver shows it (ui/hud_battery.hpp): the
-    // SAG track off the cell's 10 s average, and with ALERTS > AIR UNIT > Battery's SCREEN the
+    // SAG track off the pack's rest voltage (and its warning, HIGH SAG), and with ALERTS > AIR UNIT > Battery's SCREEN the
     // flight controller's low-battery warning - the headline, its unit and
     // the CELL track in the theme's warn or crit colour, LOW BATT / LAND NOW
     // in the state slot, the headline blinking when critical.
-    canopy_sag_.update(now_us, in.link_up, bf_fresh && in.bf.have_cell_v, in.bf.cell_v);
-    const int batt_alert = kestrel_ui::pack_alert(prefs_.hud_warnings, bf_fresh, in.bf.batt_alert);
+    canopy_sag_.update(now_us, in.link_up, bf_fresh && in.bf.have_cell_v, in.bf.cell_v,
+                       in.bf.arm, in.bf.have_amps, in.bf.amps);
+    const int fc_alert = kestrel_ui::pack_alert(prefs_.hud_warnings, bf_fresh, in.bf.batt_alert);
+    const int batt_alert = kestrel_ui::pack_alert(prefs_.hud_warnings, bf_fresh, in.bf.batt_alert, canopy_sag_.warning());
     const float* batt_rgb = batt_alert == 2 ? TH.crit : batt_alert == 1 ? TH.warn : nullptr;
     const bool batt_blink = kestrel_ui::pack_blink_dim(batt_alert, now_us);
     if (batt_alert) signal_render(prof::kWakeAnim);   // the blink and the turns run on their own
@@ -296,7 +298,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         rd.cell_level = kestrel_ui::cell_level(cell);
         rd.sag_level = canopy_sag_.level(cell);
     }
-    rd.batt_alert = batt_alert; rd.batt_blink = batt_blink;
+    rd.batt_alert = fc_alert; rd.batt_blink = batt_blink;
+    rd.sag_alert = prefs_.hud_warnings && bf_fresh && canopy_sag_.warning() ? 1 : 0;
     rd.dist_m = in.dist_m; rd.snr_db = in.snr_db;
     // RC: Link Quality only. RSSI (a percentage, or CRSF's dBm) is a signal
     // strength, not how much of the control stream is getting through, and
@@ -614,7 +617,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         // AR9311s (ui/hud_data.cpp).
         canopy_warn_since_ = kestrel_ui::pack_warning_since(canopy_warn_since_, batt_alert, holding && armed, now_us);
         const char* warning = canopy_warn_since_
-            ? kestrel_ui::pack_warning(batt_alert, tag != nullptr, now_us, canopy_warn_since_) : nullptr;
+            ? kestrel_ui::pack_warning(batt_alert, tag != nullptr, now_us, canopy_warn_since_, fc_alert == 0) : nullptr;
         float wc[3] = {0, 0, 0};
         if (warning) {
             tag = warning;

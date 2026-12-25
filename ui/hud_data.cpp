@@ -164,12 +164,18 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
         if (wiping) left.state_old = state_old_;
     }
     // ALERTS > AIR UNIT > Battery's SCREEN (ui/hud_battery.hpp); the vector HUD has no canopy to warn on.
-    const int batt_alert = pack_alert(m.hud_warnings && m.hud_style != "vector", fresh, f.batt_alert);
+    // The FC's own warning colours CELL and the headline; the sag warning
+    // (CellSag::warning, held sag off the pack's rest) colours SAG, and either
+    // takes the state slot - HIGH SAG when the sag's is the only one.
+    const bool warn_on = m.hud_warnings && m.hud_style != "vector";
+    const int fc_alert = pack_alert(warn_on, fresh, f.batt_alert);
+    const int batt_alert = pack_alert(warn_on, fresh, f.batt_alert, sag_.warning());
+    r.sag_alert = warn_on && fresh && sag_.warning() ? 1 : 0;
     if (batt_alert > 0) {
-        r.batt_alert = batt_alert;
-        r.batt_blink = left.primary_blink_dim = pack_blink_dim(batt_alert, now);
+        r.batt_alert = fc_alert;
+        r.batt_blink = left.primary_blink_dim = pack_blink_dim(fc_alert, now);
         // In turns from when it began, after ARMED's hold (Controller::tick).
-        if (const char* warning = warn_since_ ? pack_warning(batt_alert, !left.state.empty(), now, warn_since_) : nullptr) {
+        if (const char* warning = warn_since_ ? pack_warning(batt_alert, !left.state.empty(), now, warn_since_, fc_alert == 0) : nullptr) {
             left.state = warning; left.state_old.clear();   // a warning holds the slot as it is
             left.state_alert = batt_alert;
         }

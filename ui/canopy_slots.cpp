@@ -105,7 +105,7 @@ void FigureHold::apply(Readings& r, uint64_t now) {
         r.have_cell_v == h.have_cell_v && r.have_pack_v == h.have_pack_v && r.have_amps == h.have_amps &&
         r.have_speed == h.have_speed && r.have_alt == h.have_alt && r.have_rc == h.have_rc &&
         (r.dist_m < 0) == (h.dist_m < 0) && (r.snr_db < 0) == (h.snr_db < 0) &&
-        r.batt_alert == h.batt_alert && r.link_warn == h.link_warn && r.supply_alert == h.supply_alert;
+        r.batt_alert == h.batt_alert && r.sag_alert == h.sag_alert && r.link_warn == h.link_warn && r.supply_alert == h.supply_alert;
     if (!same_kind || now < at_ || now - at_ >= hold_us_) {
         held_ = r; at_ = now; any_ = true;
         return;
@@ -176,10 +176,12 @@ Track track(Field f, const Readings& r) {
         out.stale = !r.fc_fresh;
         break;
     case Field::SagTrack:
-        // How far the cell is below its own 10 s average: the headline's
-        // reading as stress rather than state.
+        // How far the cell is below the pack's rest voltage (CellSag): the
+        // headline's reading as stress rather than state; in the warn
+        // colour while the sag warning holds.
         out.label = "SAG"; out.level = r.have_cell_v ? r.sag_level : 0;
         out.color = TrackColor::Accent; out.stale = !r.fc_fresh;
+        if (r.sag_alert && r.have_cell_v) out.alert = r.sag_alert;
         break;
     case Field::RcTrack:
         out.label = r.rc_label; out.level = r.have_rc ? r.rc_level : 0;

@@ -483,6 +483,115 @@ int main() {
             check(sag.average() == 3.5f, "SAG: starts again after 5 s without a reading");
             sag.update(t + 8000000, false, true, 3.5f);
             check(sag.average() == 0 && sag.level(3.0f) == 0, "SAG: none once the link is lost");
+            {
+                // SAG off the pack's rest voltage (CellSag): 20 readings a second.
+                const uint64_t step = 50000;
+                auto feed = [&](CellSag& g, uint64_t& at, uint64_t for_us, float v, int arm, bool have_amps = false,
+                                float amps = 0, bool* warned = nullptr) {
+                    for (const uint64_t end = at + for_us; at < end; at += step) {
+                        g.update(at, true, true, v, arm, have_amps, amps);
+                        if (warned && g.warning()) *warned = true;
+                    }
+                };
+                // A cold pack: 3.6 V a cell at rest, 3.1 V held under load for 20 s.
+                {
+                    CellSag cold;
+                    uint64_t at = t;
+                    feed(cold, at, 3000000, 3.60f, 0);
+                    check(std::fabs(cold.rest() - 3.60f) < 1e-4f && !cold.warning(), "SAG: the rest taken disarmed");
+                    feed(cold, at, 20000000, 3.10f, 1);
+                    check(std::fabs(cold.sag(3.10f) - 0.5f) < 0.02f && cold.level(3.10f) > 0.96f,
+                          "SAG: cold pack, 3.6 V rest and 3.1 V for 20 s under load reads 0.5 V, no current");
+                    check(cold.warning(), "SAG: cold pack held under load warns");
+                    check(pack_alert(true, true, 0, cold.warning()) == 1 &&
+                          std::string(pack_warning(1, false, 0, 0, true)) == "HIGH SAG" &&
+                          std::string(pack_warning(2, false, 0, 0, true)) == "LAND NOW" &&
+                          pack_alert(false, true, 0, true) == 0 && pack_alert(true, false, 0, true) == 0,
+                          "SAG: the warning as the pack's, HIGH SAG on its own, behind ALERTS SCREEN and fresh telemetry");
+                    // Recovery: the throttle back, sag small again.
+                    feed(cold, at, 500000, 3.45f, 1);
+                    check(cold.warning(), "SAG: the warning holds through its clearing hold");
+                    feed(cold, at, 1500000, 3.45f, 1);
+                    check(!cold.warning(), "SAG: recovery clears the warning");
+                    feed(cold, at, 2000000, 3.50f, 0);
+                    check(!cold.warning() && cold.rest() > 3.45f, "SAG: disarmed, none, and the rest taken again");
+                }
+                {
+                    CellSag cold;
+                    uint64_t at = t;
+                    feed(cold, at, 3000000, 3.60f, 0);
+                    feed(cold, at, 20000000, 3.10f, 1, true, 20.0f);
+                    check(std::fabs(cold.sag(3.10f) - 0.5f) < 0.02f && std::fabs(cold.resistance() - 0.025f) < 0.002f,
+                          "SAG: cold pack with the current: 0.5 V, R learned 25 mOhm a cell");
+                }
+                {
+                    // A 200 ms punch-out from a warm pack: the track shows it, no warning.
+                    CellSag punch;
+                    uint64_t at = t;
+                    bool warned = false;
+                    feed(punch, at, 3000000, 4.10f, 0);
+                    feed(punch, at, 2000000, 3.95f, 1, false, 0, &warned);
+                    feed(punch, at, 200000, 3.50f, 1, false, 0, &warned);
+                    check(punch.level(3.50f) > 0.99f, "SAG: a punch-out reads on the track");
+                    feed(punch, at, 3000000, 3.95f, 1, false, 0, &warned);
+                    check(!warned, "SAG: a 200 ms punch-out does not warn");
+                }
+                {
+                    // Under the low cell with less sag: warns too.
+                    CellSag low;
+                    uint64_t at = t;
+                    feed(low, at, 3000000, 3.45f, 0);
+                    feed(low, at, 1500000, 3.25f, 1);
+                    check(low.warning(), "SAG: 0.2 V sag with the cell under 3.3 V warns");
+                }
+                {
+                    // The rest follows the pack down as it empties: with the current,
+                    // V + I*R; R learned in the first seconds of load.
+                    CellSag flight;
+                    uint64_t at = t;
+                    feed(flight, at, 3000000, 4.00f, 0);
+                    feed(flight, at, 5000000, 3.80f, 1, true, 20.0f);   // R 10 mOhm a cell
+                    float v = 3.80f;
+                    for (int i = 0; i < 120; ++i) { v -= 0.0025f; feed(flight, at, 1000000, v, 1, true, 20.0f); }
+                    check(std::fabs(flight.rest() - (v + 0.2f)) < 0.02f && std::fabs(flight.sag(v) - 0.2f) < 0.02f,
+                          "SAG: 2 min of flight, the rest follows the pack down (current known)");
+                    // Without the current, the peak of the last minute bounds it.
+                    CellSag blind;
+                    at = t;
+                    feed(blind, at, 3000000, 4.00f, 0);
+                    v = 3.80f;
+                    for (int i = 0; i < 120; ++i) {
+                        v -= 0.0025f;
+                        feed(blind, at, 9500000 / 10, v, 1);
+                        feed(blind, at, 500000 / 10, v + 0.15f, 1);   // a throttle chop each second
+                    }
+                    check(blind.rest() < 3.85f && blind.rest() > 3.7f, "SAG: no current, the rest comes down to the chops' peak");
+                }
+                {
+                    // A new pack: disarmed, a big jump starts the rest again.
+                    CellSag swap;
+                    uint64_t at = t;
+                    feed(swap, at, 3000000, 3.60f, 0);
+                    feed(swap, at, 200000, 4.20f, 0);
+                    check(swap.rest() == 0 && swap.level(4.20f) == 0, "SAG: replug, the old rest is dropped at once");
+                    feed(swap, at, 1500000, 4.20f, 0);
+                    check(std::fabs(swap.rest() - 4.20f) < 1e-4f, "SAG: replug, the new pack's rest");
+                    // Through a link loss: kept a few seconds, forgotten after 30 s.
+                    swap.update(at, false, false, 0, -1);
+                    swap.update(at + 5000000, false, false, 0, -1);
+                    check(std::fabs(swap.rest() - 4.20f) < 1e-4f, "SAG: a short dropout keeps the rest");
+                    swap.update(at + 31000000, false, false, 0, -1);
+                    check(swap.rest() == 0, "SAG: 30 s unlinked, no rest");
+                }
+                {
+                    // Link up mid-flight: no rest, the old 10 s average, and no warning.
+                    CellSag late;
+                    uint64_t at = t;
+                    feed(late, at, 20000000, 3.10f, 1);
+                    check(late.rest() == 0 && late.level(3.10f) < 0.01f && !late.warning() &&
+                          std::fabs(late.level(2.95f) - 0.3f) < 0.02f, "SAG: no rest, under the 10 s average as before");
+                }
+            }
             check(pack_alert(false, true, 2) == 0 && pack_alert(true, false, 2) == 0 && pack_alert(true, true, 5) == 2,
                   "the pack warning: Craft Battery SCREEN and a fresh reading only");
             check(pack_blink_dim(2, 200000) && !pack_blink_dim(2, 0) && !pack_blink_dim(1, 200000), "critical blinks");

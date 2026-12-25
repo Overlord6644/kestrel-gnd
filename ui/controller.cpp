@@ -43,7 +43,7 @@ void Controller::tick(uint64_t now) {
         // The pack warning's turns, from when it began; ARMED's hold first.
         const auto& f = model_.backend.flight;
         const bool fresh = f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000;
-        const int alert = pack_alert(model_.hud_warnings && model_.hud_style != "vector", fresh, f.batt_alert);
+        const int alert = pack_alert(model_.hud_warnings && model_.hud_style != "vector", fresh, f.batt_alert, sag_.warning());
         const bool hold = armed && now >= armed_since_ && now - armed_since_ < 1800000;
         warn_since_ = pack_warning_since(warn_since_, alert, hold, now);
     }
@@ -122,8 +122,11 @@ void Controller::tick(uint64_t now) {
         m.visual = canopy::link_visual(aircraft_.update(evidence, now), now, previous_, up_, down_);
     }
     const auto& f = m.backend.flight;
+    // SAG off the pack's rest voltage (ui/hud_battery.hpp): the arm state and
+    // the current say when the pack is at rest.
     sag_.update(now, m.backend.vrx.link_valid(now),
-                f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v, f.cell_v);
+                f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v, f.cell_v,
+                f.arm, f.have_amps, f.amps);
     if (m.menu_open) {
         // (The analog receiver's VIDEO is its picture: no link to wait for.)
         if (m.side == 1 && m.tab == 0 && !m.backend.vrx.link_valid(now) && !m.menu.analog.on) {

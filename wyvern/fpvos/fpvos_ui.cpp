@@ -233,7 +233,7 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     } else if (pack && v.cells > 0 && v.volts > 0.5f) {
         left.tracks[0].value = num("%.2fV", v.volts / v.cells);
     }
-    // SAG: how far the cell is under its own 10 s average, full at 0.5 V (ui/hud_battery.cpp)
+    // SAG: how far the cell is under the pack's rest voltage, full at 0.5 V (ui/hud_battery.hpp CellSag)
     if (left.tracks[1].shown && left.tracks[1].label == "SAG")
         left.tracks[1].value = pack && v.cells > 0 ? num("%.2fV", left.tracks[1].level * 0.5f) : "--";
     // and beside the volts, as "4.10 V -0.18" (no down arrow in the font)
