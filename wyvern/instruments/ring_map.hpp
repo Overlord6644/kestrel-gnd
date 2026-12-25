@@ -60,7 +60,7 @@ public:
     RingLayer(const RingLayer&) = delete;
     RingLayer& operator=(const RingLayer&) = delete;
     // Before instruments::draw while it is shown, on the thread that draws:
-    // the ring's reach into look.ring_m and, once the pack has given a
+    // the ring's reach into look.ring_m (unless the caller set one) and, once the pack has given a
     // picture of the place, that picture into look.map (this layer's own
     // MapRef). Canvas: the one drawn on.
     void prepare(render::Canvas& canvas, const craft_view& v, int64_t now_us, instruments::Look& look);

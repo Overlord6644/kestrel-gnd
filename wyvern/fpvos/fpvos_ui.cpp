@@ -1,6 +1,7 @@
 #define FPVOS_UI_BUILD
 #include "wyvern/fpvos/fpvos_ui.h"
 #include "wyvern/fpvos/air_settings.hpp"
+#include "wyvern/fpvos/fpvos_menu.hpp"
 #include "wyvern/instruments/ring_map.hpp"
 #include "wyvern/fpvos/soft_canvas.hpp"
 
@@ -12,6 +13,7 @@
 #include "ui/menu_rows.hpp"
 #include "ui/hud_theme.hpp"
 #include "ui/preferences.hpp"
+#include "ui/record_on_arm.hpp"
 #include "ui_lvgl/view.hpp"
 
 #include "wyvern/telemetry/craft_view.h"
@@ -23,6 +25,9 @@
 #include <mutex>
 
 using namespace kestrel_ui;
+
+static_assert(FUI_CAN_RECORD == fpvos_menu::kCanRecord && FUI_CAN_KEYFRAME == fpvos_menu::kCanKeyframe,
+              "fpvos_ui.h and fpvos_menu.hpp name the same bits");
 
 namespace {
 
@@ -73,9 +78,18 @@ struct Ui {
     float peer_ms = -1;
     int peer_quality = 0, peer_fps = 0;
     uint64_t lat_at = 0;
+    // The menu on this setup (fpvos_menu.hpp): what the program carries out
+    // and knows, fpvOS's own HUD rows, the craft as the menu last saw it.
+    fpvos_menu::Host host;
+    fpvos_menu::Options options;
+    craft_view menu_craft;
+    FuiApply apply = nullptr;
+    void* apply_ctx = nullptr;
+    RecordOnArm on_arm;                  // DVR > Record on Arm, where the program records
 
     Ui(const std::string& assets) : instruments(FUI_W, FUI_H, assets + "/menu-fonts") {
         craft_view_init(&craft);
+        craft_view_init(&menu_craft);
         view = std::make_unique<View>(controller, FUI_W, FUI_H, assets + "/1920x1080");
         const char* pack = getenv("FUI_MAP_PACK");                 // else pcpilot's own: <pcpilot>/maps
         map = std::make_unique<RingLayer>(pack && pack[0] ? pack : assets + "/../../maps/swisstopo.mbtiles");
@@ -255,7 +269,8 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     const bool sized = pictures && video.height > 0;
     std::vector<Cell> seen = {{sized ? std::to_string(video.height) : "--", "p"}};
     if (sized && video.fps > 0) seen.push_back({std::to_string(video.fps), "fps"});
-    for (auto& c : latency_cells(u, pictures, now)) seen.push_back(c);
+    if (u.options.latency)
+        for (auto& c : latency_cells(u, pictures, now)) seen.push_back(c);
     right.rows[1] = row(canopy::RowIcon::Goggles, seen);
     // the flight mode as the right blade's word, when fpvOS has none to say
     if (d.panels[1].state.empty() && view_fresh(v.craft_at, t) && v.mode[0]) {
@@ -314,12 +329,26 @@ void state(Ui& u, const craft_view& v, uint64_t now) {
         std::lock_guard<std::mutex> hold(u.lock);
         u.air.update(b, air, now);
     }
+    fpvos_menu::controls(b, u.host, u.options, air);
     b.link_level = fresh(v.link_at, now) && v.level <= 2 ? v.level : video && now - frame < 400000 ? 0 : -1;
     if (frames != u.frames_seen) {
         u.frames_seen = frames;
         u.model.reveal.picture(now, true, b.link.video_mbps, 0);
     }
     u.model.reveal.tick(now, true);
+}
+
+// DVR > Record on Arm (ui/record_on_arm.hpp), on the craft's arm state as
+// this menu has it (its MAVLink: ArduPilot's, or Betaflight's through
+// wyvern-air), the recording carried out by the program: "record" 1 starts
+// one, 2 starts one with no failure tone (a repeat), 0 stops it.
+void record_on_arm(Ui& u, uint64_t now) {
+    if (!(u.host.can & FUI_CAN_RECORD) || !u.apply) return;
+    const MediaState& media = u.model.backend.media;
+    const auto act = u.on_arm.update(now / 1000, u.controller.arm_state(now), u.model.rec_on_arm, media.recording,
+                                     media.recording_id);
+    if (act == RecordOnArm::Action::Start) u.apply(u.apply_ctx, fpvos_menu::kRecord, u.on_arm.starts() > 1 ? 2 : 1);
+    else if (act == RecordOnArm::Action::Stop) u.apply(u.apply_ctx, fpvos_menu::kRecord, 0);
 }
 
 void compose(Ui& u) {
@@ -355,6 +384,13 @@ int fui_open(const char* assets, const char* settings, FuiApply apply, FuiSend s
         m.radio.channel = m.radio.power = m.radio.max_bw = false;
         m.video.scene = false;
         m.video.max_exposure = true;
+        fpvos_menu::caps(m);
+        u.options = fpvos_menu::load(u.settings);
+        u.apply = apply;
+        u.apply_ctx = ctx;
+        u.model.adjust_rows = [&u](int tab, std::vector<MenuRow>& rows, uint64_t now) {
+            fpvos_menu::adjust(u.model, tab, rows, u.menu_craft, u.host, (int64_t)now);
+        };
         u.model.set_preferences(load_preferences(u.settings));
         u.model.panel_rows = [&u](HudData& d, uint64_t now) { panel_rows(u, d, now); };
         u.controller.save_preferences = [&u](const UiPreferences& p) { store_preferences(u.settings, p); u.settings.flush(); };
@@ -364,6 +400,15 @@ int fui_open(const char* assets, const char* settings, FuiApply apply, FuiSend s
                 std::lock_guard<std::mutex> hold(u.lock);
                 return u.air.apply(id, value);
             }
+            if (fpvos_menu::set_option(u.options, id, value)) {   // fpvOS's own HUD rows
+                fpvos_menu::store(u.settings, u.options);
+                u.settings.flush();
+                return "";
+            }
+            // The program's: only what it said it does (fui_host).
+            const bool offered = (id == fpvos_menu::kRecord && (u.host.can & FUI_CAN_RECORD)) ||
+                                 (id == fpvos_menu::kKeyframe && (u.host.can & FUI_CAN_KEYFRAME));
+            if (!offered) throw std::runtime_error("Not possible from here yet");
             const char* said = apply ? apply(ctx, id.c_str(), value) : nullptr;
             if (!said) throw std::runtime_error("Not possible from here yet");
             return said;
@@ -421,6 +466,15 @@ void fui_latency(const FuiLatency* l, uint64_t now) {
     g->lat_at = now;
 }
 
+void fui_host(unsigned can) {
+    if (g) g->host.can = can & (FUI_CAN_RECORD | FUI_CAN_KEYFRAME);
+}
+
+void fui_info(const char* key, const char* value) {
+    if (!g || !key || !*key) return;
+    g->host.info[key] = value ? value : "";
+}
+
 void fui_key(FuiKey key, int repeat) {
     static const Key keys[] = {Key::Menu, Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Back};
     if (g && key >= 0 && key <= FUI_BACK) g->controller.key(keys[key], repeat != 0);
@@ -438,9 +492,11 @@ int fui_draw(uint64_t now) {
         v = u.craft;
         heard = u.heard;
     }
+    u.menu_craft = v;
     try {
         state(u, v, now);
         u.controller.tick(now);
+        record_on_arm(u, now);
         u.view->update(now);
         if (u.lvgl_at && now > u.lvgl_at) lv_tick_inc((uint32_t)((now - u.lvgl_at) / 1000));
         u.lvgl_at = now;
@@ -464,7 +520,10 @@ int fui_draw(uint64_t now) {
         std::copy(t.crit, t.crit + 3, l.crit);
         u.instruments.clear_frame();
         if (show) {
-            u.map->prepare(u.instruments, v, (int64_t)now, l);
+            // HUD > Map Range scales the ring's own reach; HUD > Map OFF: the
+            // ring without its picture (instruments.cpp draws the rest).
+            l.ring_m = instruments::ring_metres(v, (int64_t)now) * fpvos_menu::map_scale(u.options);
+            if (u.options.map) u.map->prepare(u.instruments, v, (int64_t)now, l);
             instruments::draw(u.instruments, v, (int64_t)now, l);
         }
         u.had_instruments = show;

@@ -5,6 +5,8 @@
 #include "hud/osd_detail.hpp"
 #include "wyvern/fpvos/fpvos_ui.h"
 #include "base/ltrace.hpp"
+#include "kestrel_gnd_config.h"
+#include "platform/temperature.hpp"
 #include "wyvern/latency/air_times.hpp"
 #include "wyvern/telemetry/craft_feed.hpp"
 
@@ -20,13 +22,42 @@
 
 namespace {
 constexpr int kHelloPort = 14571;     // wyvern-gnd: MAVLink there goes on to the camera
+// wyvern-gnd's keyframe requests (its commands/keyframe.c, PORT_IDR): a
+// 3-character token, "ACK:<token>" back; it passes one at a time to the
+// camera and repeats it until the camera answers.
+constexpr int kKeyframePort = 11223;
+constexpr uint64_t kKeyframeEveryUs = 1000000;   // at most one a second from the menu
 constexpr int kTickUs = 16000;        // as pcpilot ticks it
+}  // namespace
 
-const char* nobody_does(void*, const char* id, int value) {
+// What the menu asks of this program (fpvos_ui.h's FUI_CAN_*, said in run()).
+// On fpvOS's thread. NULL: not possible.
+const char* FpvosLayer::apply(void* ctx, const char* id, int value) {
+    auto* self = static_cast<FpvosLayer*>(ctx);
+    if (!std::strcmp(id, "record")) {
+        // REC's own path, beeps and all: the button thread carries it out.
+        self->record_ask_ = value == 0 ? 0 : value == 2 ? 2 : 1;
+        std::printf("fpvos: menu asks to %s recording\n", value ? "start" : "stop");
+        return value ? "Recording..." : "Stopping...";
+    }
+    if (!std::strcmp(id, "keyframe")) {
+        const uint64_t now = get_time_us();
+        if (self->keyframe_at_ && now - self->keyframe_at_ < kKeyframeEveryUs) return "Asked a moment ago";
+        self->keyframe_at_ = now;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(kKeyframePort);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        static unsigned n = 0;
+        char token[4];
+        std::snprintf(token, sizeof(token), "m%02u", n++ % 100);
+        if (self->udp_ < 0 || sendto(self->udp_, token, 3, MSG_DONTWAIT, (sockaddr*)&a, sizeof(a)) != 3) return nullptr;
+        std::printf("fpvos: keyframe asked (%s)\n", token);
+        return "Keyframe asked";
+    }
     std::fprintf(stderr, "fpvos: asked for %s = %d, nobody does that yet\n", id, value);
     return nullptr;
 }
-}  // namespace
 
 std::unique_ptr<FpvosLayer> FpvosLayer::start(std::function<void()> changed) {
     const char* assets = std::getenv("KESTREL_FPVOS");
@@ -87,7 +118,7 @@ void FpvosLayer::run() {
         if (self->udp_ >= 0)
             (void)!sendto(self->udp_, frame, (size_t)n, MSG_DONTWAIT, (sockaddr*)&a, sizeof(a));
     };
-    const int opened = fui_open(assets_.c_str(), conf_.c_str(), nobody_does, to_air, this);
+    const int opened = fui_open(assets_.c_str(), conf_.c_str(), apply, to_air, this);
     if (opened) std::fprintf(stderr, "fpvos: %s\n", fui_error());
     {
         std::lock_guard<std::mutex> hold(lock_);
@@ -95,9 +126,13 @@ void FpvosLayer::run() {
     }
     opened_.notify_all();
     if (opened) return;
+    // DVR > Recording, Record on Arm and VIDEO > Request Keyframe are ours.
+    fui_host(FUI_CAN_RECORD | FUI_CAN_KEYFRAME);
+    const std::string version = std::string(KESTREL_GND_VERSION) + " (" + KESTREL_GND_GIT_HASH + ")";
 
     std::vector<std::pair<kestrel_ui::Key, bool>> keys;
     std::string name;
+    int vrx_temp_said = INT_MIN + 1;
     while (!stop_) {
         const uint64_t now = get_time_us();
         FuiFacts f{};
@@ -116,6 +151,7 @@ void FpvosLayer::run() {
                 f.signal_a = f.signal_b = -1;
                 f.recording = facts_.recording;
                 f.recording_name = name.empty() ? nullptr : name.c_str();
+                f.version = version.c_str();
                 lat.ms = facts_.latency_ms;
                 lat.quality = facts_.latency_quality;
                 lat_label = facts_.latency_label;
@@ -130,6 +166,15 @@ void FpvosLayer::run() {
         if (tell) {
             fui_facts(&f, now);
             fui_latency(&lat, now);
+            int t;
+            {
+                std::lock_guard<std::mutex> hold(lock_);
+                t = facts_.vrx_temp_c;
+            }
+            if (t != vrx_temp_said) {
+                vrx_temp_said = t;
+                fui_info("vrx_temp", t == INT_MIN ? "" : std::to_string(t).c_str());
+            }
         }
         for (const auto& k : keys)
             if (k.first <= kestrel_ui::Key::Back) fui_key((FuiKey)k.first, k.second);
@@ -265,6 +310,13 @@ void OSD::render_fpvos(Frame& f) {
     DvrRecorder& r = DvrRecorder::instance();
     facts.recording = r.is_recording();
     if (facts.recording) facts.recording_name = r.current_file();
+    // The menu's INFO > VRX Temp: this unit's SoC, as the HUD's strip reads
+    // it (which is not drawn under fpvOS); the reader keeps to once a second.
+    {
+        static platform::TemperatureReader temperature(bsp::board());
+        const int md = temperature.millidegrees(get_time_ms());
+        if (md != platform::TemperatureReader::none) facts.vrx_temp_c = (md + 500) / 1000;
+    }
     fpvos_->facts(facts);
     fpvos_->draw(*canvas_, f.mvp_c, f.frustum_w, f.frustum_h);
 }

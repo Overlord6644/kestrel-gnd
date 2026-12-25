@@ -101,6 +101,9 @@ struct MenuCaps {
     // date with the link), not from the controls it has (the AR9311s').
     bool own_lists = false;
     bool beeper = false;   // the box has a beeper this run drives: ALERTS' sounds
+    // AIR UNIT > SERIAL: the flight controller's frames are counted here
+    // (not on an OpenIPC camera's link: none of them reach the ground).
+    bool serial = true;
 
     VideoCaps video;
     RadioCaps radio;

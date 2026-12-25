@@ -12,3 +12,4 @@ wyvern_test(craft_feed_test telemetry)   # the craft's MAVLink, read as it comes
 wyvern_test(uvc_proto_test)              # uvc/uvc_proto.hpp: the webcam's controls, header only
 wyvern_test(screen_cam_test)             # screencam/screen_cam.hpp: the source picked, header only
 wyvern_test(air_times_test latency)       # latency/air_times: the relay's capture times, matched
+wyvern_test(fpvos_menu_test hud)        # fpvos/fpvos_menu: the menu fitted to an OpenIPC camera
