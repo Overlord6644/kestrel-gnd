@@ -69,6 +69,21 @@ typedef struct {
 	int peer_fps;      /* the pictures a second that screen shows, 0: not said */
 } FuiLatency;
 FUI void fui_latency(const FuiLatency *latency, uint64_t now);
+
+/* What the program carries out of the menu's asks (FuiApply), besides the
+ * camera's settings: FUI_CAN_* bits, said once after fui_open. Its rows are
+ * shown only then (wyvern/fpvos/fpvos_menu.hpp); without fui_host, none.
+ *   FUI_CAN_RECORD    "record": 1 starts a recording, 2 starts one with no
+ *                     failure tone (Record on Arm asking again), 0 stops it.
+ *                     DVR > Recording and Record on Arm; the recording's
+ *                     state comes back in FuiFacts.
+ *   FUI_CAN_KEYFRAME  "keyframe" (0): asks the camera for a keyframe. */
+#define FUI_CAN_RECORD   1u
+#define FUI_CAN_KEYFRAME 2u
+FUI void fui_host(unsigned can);
+/* A reading only the program has, for the menu's INFO: "vrx_temp", the
+ * receiver's SoC in degrees C. NULL or "": not known. */
+FUI void fui_info(const char *key, const char *value);
 FUI void fui_key(FuiKey key, int repeat);
 FUI int fui_menu_open(void);
 

@@ -9,7 +9,8 @@
 # being alone (kestrel-gnd has these in its ui, base and region libraries).
 
 set(FPVOS_UI_SOURCES
-    wyvern/fpvos/fpvos_ui.cpp wyvern/fpvos/air_settings.cpp wyvern/fpvos/soft_canvas.cpp)
+    wyvern/fpvos/fpvos_ui.cpp wyvern/fpvos/air_settings.cpp wyvern/fpvos/fpvos_menu.cpp
+    wyvern/fpvos/soft_canvas.cpp)
 foreach(f font_atlas hud_buffer hud_protocol hud_changes hud_view hud_arena vector_hud hud_renderer
         perspective_text hud_source view view_tricks view_stats idle_scene betaflight)
     list(APPEND FPVOS_UI_SOURCES ui_lvgl/${f}.cpp)

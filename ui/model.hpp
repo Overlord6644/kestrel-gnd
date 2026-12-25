@@ -232,7 +232,15 @@ public:
     RcSignal rc_signal(uint64_t now) const;
     SceneMode scene_mode() const;
     bool hud_visible() const;
+    // The rows of the tab open: as listed for every receiver, then as
+    // adjust_rows leaves them.
     std::vector<MenuRow> rows(uint64_t now) const;
+    // A host that makes some rows itself (fpvOS: wyvern/fpvos/fpvos_menu.hpp):
+    // given each tab's rows last, it may drop, replace or add rows. Empty: none.
+    std::function<void(int tab, std::vector<MenuRow>& rows, uint64_t now)> adjust_rows;
+    // The receiver's control `id` (backend.controls) as a row, with its
+    // choices, value and reason; UNAVAILABLE where there is none.
+    MenuRow control_row(std::string id, std::string name, std::string help) const;
     MenuView view(uint64_t now) const;
     static const char* tab_name(int tab);
 private:
@@ -242,6 +250,7 @@ private:
     std::string edit_id_;
     std::map<std::string, int> pending_;
     std::map<std::string, int> receiver_preview_;
+    std::vector<MenuRow> listed_rows(uint64_t now) const;
     int setting(const std::string& id) const;
     void set_setting(const std::string& id, int value);
     bool edit_intact() const;

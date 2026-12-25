@@ -226,10 +226,17 @@ void OSD::ui_from_osd() {
 
 int OSD::take_rec_on_arm(std::string& file) {
     pthread_mutex_lock(&osd_mutex);
-    const int ask = rec_ask_;
+    int ask = rec_ask_;
     file = rec_ask_file_;
     rec_ask_ = 0; rec_ask_file_.clear();
     pthread_mutex_unlock(&osd_mutex);
+    // fpvOS's menu (wyvern/hud/hud_fpvos.hpp): DVR > Recording and its own
+    // Record on Arm, asked the same way - a stop is of the file open now.
+    if (!ask && fpvos_) {
+        const int want = fpvos_->take_record();
+        if (want == 1 || want == 2) ask = want == 2 ? 3 : 1;
+        else if (want == 0) { ask = 2; file = DvrRecorder::instance().current_file(); }
+    }
     return ask;
 }
 

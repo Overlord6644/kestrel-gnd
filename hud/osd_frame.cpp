@@ -297,7 +297,9 @@ void OSD::frame_timers() {
     {
         DvrRecorder& r = DvrRecorder::instance();
         const std::string open = r.current_file();
-        const bool on_arm = prefs_.rec_on_arm && !pc_records(get_time_us());
+        // Under fpvOS's screens its own Record on Arm decides (wyvern/fpvos/fpvos_ui.cpp):
+        // this one, set in a menu that is not shown, would be a second.
+        const bool on_arm = prefs_.rec_on_arm && !pc_records(get_time_us()) && !fpvos_;
         const auto act = rec_on_arm_.update(get_time_us() / 1000, arm, on_arm, r.is_recording(), open);
         if (act == kestrel_ui::RecordOnArm::Action::Start) {
             // 3: a repeat of the arming's start, its failure without the tone.

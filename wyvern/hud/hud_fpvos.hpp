@@ -11,6 +11,7 @@
 #include "ui/model.hpp"
 
 #include <atomic>
+#include <climits>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -35,6 +36,7 @@ public:
         float peer_latency_ms = -1;         // the PC's, that shows this output
         int peer_latency_quality = 0;
         int peer_fps = 0;                   // the pictures a second it shows
+        int vrx_temp_c = INT_MIN;           // this receiver's SoC (the menu's INFO); INT_MIN: not read
     };
 
     // nullptr when it is not asked for, or cannot start (said on stderr).
@@ -49,6 +51,11 @@ public:
     void video_frame(uint64_t now_us);
     void facts(const Facts& f);
     bool menu_open() const { return menu_open_.load(std::memory_order_relaxed); }
+    // A recording the menu asked for (DVR > Recording, Record on Arm), taken
+    // once by the thread that drives the recorder as REC does (app/input.cpp,
+    // through OSD::take_rec_on_arm): -1 none, 0 stop, 1 start, 2 start with
+    // no failure tone (Record on Arm asking again).
+    int take_record() { return record_ask_.exchange(-1); }
 
     // On the thread that draws, inside a frame: the newest picture over the
     // whole screen. mvp and the half extents as the HUD's centre frame has them.
@@ -57,6 +64,7 @@ public:
 private:
     FpvosLayer() = default;
     void run();
+    static const char* apply(void* ctx, const char* id, int value);   // the menu's asks (fpvos_ui.h FuiApply)
 
     std::function<void()> changed_;
     std::thread thread_;
@@ -71,5 +79,7 @@ private:
     std::vector<uint32_t> picture_;             // the newest, for the drawing thread
     bool fresh_ = false;
     render::ImageId image_ = 0;
-    int udp_ = -1;                              // to wyvern-gnd: frames for the camera
+    int udp_ = -1;                              // to wyvern-gnd: frames for the camera, keyframe asks
+    std::atomic<int> record_ask_{-1};           // take_record()'s
+    uint64_t keyframe_at_ = 0;                  // the last keyframe asked for (fpvOS's thread)
 };

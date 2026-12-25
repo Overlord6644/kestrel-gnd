@@ -150,7 +150,7 @@ void RingLayer::work() {
 
 void RingLayer::prepare(render::Canvas& canvas, const craft_view& v, int64_t now_us, instruments::Look& look) {
     if (!view_fresh(v.position_at, now_us)) return;
-    look.ring_m = instruments::ring_metres(v, now_us);
+    if (look.ring_m <= 0) look.ring_m = instruments::ring_metres(v, now_us);   // else the caller's (fpvOS's Map Range)
     const double lat = v.lat / 1e7, lon = v.lon / 1e7;
     {
         std::lock_guard<std::mutex> hold(lock_);

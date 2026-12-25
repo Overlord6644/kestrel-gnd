@@ -80,6 +80,8 @@ std::vector<int> Model::side_tabs() const {
     // The analog receiver's: its picture (VIDEO), its radio, its signal (INFO);
     // there is no air unit to set or ask.
     if (menu.analog.on) return {0, 1, 6};
+    // SERIAL where this receiver counts the flight controller's frames.
+    if (!menu.serial) return backend.vrx.connected ? std::vector<int>{0, 1, 6} : std::vector<int>{1, 6};
     return backend.vrx.connected ? std::vector<int>{0, 1, 7, 6} : std::vector<int>{1, 7, 6};
 }
 int Model::remembered_section() const {
@@ -122,35 +124,44 @@ gnd::LinkRange Model::link_range(uint64_t now) const {
     return gnd::link_range(backend.vrx.link_valid(now), backend.vrx.mcs, backend.link.bandwidth_step,
                            backend.link.air_power_mw, backend.link.air_live_dbm);
 }
-std::vector<MenuRow> Model::rows(uint64_t now) const {
-    // Labels/order/help mirror hud/osd_menu_rows.cpp. Do not give a control a
-    // pretend value or accept an edit when this platform cannot apply it.
-    auto unavailable = [&](std::string id, std::string name, std::string help) {
-        const auto found = backend.controls.find(id);
-        if (found != backend.controls.end()) {
-            const auto& c = found->second;
-            auto row = reading(id, name, c.known ? c.text : "--", help);
-            for (const auto& option : c.choices) row.options.push_back(option.label);
-            if (c.known && !c.choices.empty()) {
-                int index = setting(id);
-                row.value = index >= 0 && index < int(c.choices.size()) ? c.choices[index].label : std::to_string(c.value);
-            }
-            row.action = c.action && c.enabled;
-            row.editable = c.enabled && !c.action && c.choices.size() > 1;
-            row.disabled = !c.enabled;
-            row.live = c.live;
-            row.warning = c.warning;
-            row.hint = c.hint;
-            if (!c.help.empty()) row.help = c.help;
-            if (const int at = c.known ? setting(id) : -1; at >= 0 && at < int(c.choice_help.size()) && !c.choice_help[at].empty())
-                row.help = c.choice_help[at];
-            if (!c.reason.empty()) row.help += (row.help.empty() ? "" : " ") + c.reason;
-            return row;
+// A receiver's control as a row. Do not give a control a pretend value or
+// accept an edit when this platform cannot apply it.
+MenuRow Model::control_row(std::string id, std::string name, std::string help) const {
+    const auto found = backend.controls.find(id);
+    if (found != backend.controls.end()) {
+        const auto& c = found->second;
+        auto row = reading(id, name, c.known ? c.text : "--", help);
+        for (const auto& option : c.choices) row.options.push_back(option.label);
+        if (c.known && !c.choices.empty()) {
+            int index = setting(id);
+            row.value = index >= 0 && index < int(c.choices.size()) ? c.choices[index].label : std::to_string(c.value);
         }
-        auto row = reading(std::move(id), std::move(name), "UNAVAILABLE", std::move(help));
-        row.disabled = true;
-        row.help += " Not yet supported on Ascent.";
+        row.action = c.action && c.enabled;
+        row.editable = c.enabled && !c.action && c.choices.size() > 1;
+        row.disabled = !c.enabled;
+        row.live = c.live;
+        row.warning = c.warning;
+        row.hint = c.hint;
+        if (!c.help.empty()) row.help = c.help;
+        if (const int at = c.known ? setting(id) : -1; at >= 0 && at < int(c.choice_help.size()) && !c.choice_help[at].empty())
+            row.help = c.choice_help[at];
+        if (!c.reason.empty()) row.help += (row.help.empty() ? "" : " ") + c.reason;
         return row;
+    }
+    auto row = reading(std::move(id), std::move(name), "UNAVAILABLE", std::move(help));
+    row.disabled = true;
+    row.help += " Not yet supported on Ascent.";
+    return row;
+}
+std::vector<MenuRow> Model::rows(uint64_t now) const {
+    auto result = listed_rows(now);
+    if (adjust_rows) adjust_rows(tab, result, now);
+    return result;
+}
+std::vector<MenuRow> Model::listed_rows(uint64_t now) const {
+    // Labels/order/help mirror hud/osd_menu_rows.cpp.
+    auto unavailable = [&](std::string id, std::string name, std::string help) {
+        return control_row(std::move(id), std::move(name), std::move(help));
     };
     auto heading = [](const char* name) {
         auto row = reading(name, name, "", ""); row.heading = true; return row;
