@@ -195,12 +195,31 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     // or the cell) and its sag, each with its reading; the pack used and the
     // satellites, then the camera's own state
     const bool rc = view_fresh(v.rc_at, t) && v.rc_signal >= 0 && v.rc_signal <= 100;
-    const int rc_pct = v.rc_signal;   // the range (ELRS widget style) waits for the FC's RSSI setup
+    // Betaflight's RSSI on ExpressLRS is the receiver's uplink dBm laid over
+    // -130..0 dBm, with CRSF (rx/crsf.c) and with MAVLink alike (rx/mavlink.c:
+    // RADIO_STATUS remrssi, ELRS's antenna 1). Shown as the ELRS telemetry
+    // widget's RANGE: 0 % at -50 dBm, 100 % at the packet rate's sensitivity
+    // (FUI_ELRS_SENS_DBM, default -105 = 2.4 GHz 333 Hz Full / 500 Hz; 250 Hz
+    // -108, 150 Hz -112, 50 Hz -115). Not capped: over 100 is past the limit.
+    // Like the widget it does not know dynamic power: the radio raises its
+    // power as the range climbs, and the range falls back. ArduPilot: as sent.
+    static const float sens = [] {
+        const char* e = std::getenv("FUI_ELRS_SENS_DBM");
+        const float d = e && *e ? (float)std::atof(e) : -105.0f;
+        return d < -60 && d > -140 ? d : -105.0f;
+    }();
+    const bool range = rc && !v.ardupilot;
+    int rc_pct = v.rc_signal;
+    if (range) {
+        const float dbm = std::min(v.rc_signal * 1.3f - 130.0f, -50.0f);
+        rc_pct = std::min(199, (int)std::lround(100 * (dbm + 50) / (sens + 50)));
+    }
     canopy::Figure rc_fig;
     rc_fig.shown = rc_fig.known = true;
     rc_fig.value = rc ? std::to_string(rc_pct) : "--";
-    rc_fig.unit = "% RC";
-    rc_fig.alert = rc && rc_pct < 20 ? 2 : rc && rc_pct < 40 ? 1 : 0;
+    rc_fig.unit = range ? "% RANGE" : "% RC";
+    rc_fig.alert = range ? (rc_pct >= 85 ? 2 : rc_pct >= 70 ? 1 : 0)
+                         : (rc && rc_pct < 20 ? 2 : rc && rc_pct < 40 ? 1 : 0);
     left.figures[2] = rc_fig;
     const bool pack = view_fresh(v.battery_at, t);
     if (pack && v.left >= 0 && v.left <= 100) {
