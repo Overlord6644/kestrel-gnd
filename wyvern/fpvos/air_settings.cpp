@@ -74,7 +74,7 @@ void AirSettings::update(kestrel_ui::BackendState& b, bool present, uint64_t now
         }
     }
     for (const char* id : {"Video Mode", "EV", "White Balance", "Saturation", "Contrast", "Sharpness", "3D DNR", "Focus Mode"})
-        row(id, false).reason = present ? "Not from this menu yet: pcpilot's own menu (o) has the camera's settings." : "Connect an air unit.";
+        row(id, false).reason = present ? "Not from this menu yet. On a PC, pcpilot's camera menu (key o) has it." : "Connect an air unit.";
     // aalink sets it all the time: a value from here would not last.
     row("Max Bitrate", false).reason = present ? "The link sets the bitrate by itself." : "Connect an air unit.";
 }
