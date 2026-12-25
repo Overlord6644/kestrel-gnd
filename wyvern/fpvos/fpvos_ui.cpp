@@ -217,7 +217,7 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     canopy::Figure rc_fig;
     rc_fig.shown = rc_fig.known = true;
     rc_fig.value = rc ? std::to_string(rc_pct) : "--";
-    rc_fig.unit = range ? "% RANGE" : "% RC";
+    rc_fig.unit = range ? "% RC RANGE" : "% RC";
     rc_fig.alert = range ? (rc_pct >= 85 ? 2 : rc_pct >= 70 ? 1 : 0)
                          : (rc && rc_pct < 20 ? 2 : rc && rc_pct < 40 ? 1 : 0);
     left.figures[2] = rc_fig;
