@@ -240,7 +240,12 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     const bool sats = view_fresh(v.gps_at, t);
     left.rows[0] = row(canopy::RowIcon::Drone,
                        {{pack && v.mah > 0 ? std::to_string(v.mah) : "--", "mAh"},
-                        {sats ? std::to_string(v.sats) : "--", " SAT", sats && v.sats < 6 ? 2 : 0}});
+                        {sats ? std::to_string(v.sats) : "--", " SAT", sats && v.sats < 6 ? 2 : 0},
+                        // the fix, as GPS_RAW_INT says it (Betaflight only tells
+                        // fix or none: wyvern-air sends that as 3D or 1)
+                        {!sats ? "--" : v.fix <= 1 ? "NO FIX" : v.fix == 2 ? "2D" : v.fix == 3 ? "3D"
+                                 : v.fix == 4 ? "DGPS" : v.fix == 5 ? "RTK FLOAT" : "RTK",
+                         "", sats && v.fix <= 1 ? 2 : sats && v.fix == 2 ? 1 : 0}});
     const bool cpu = air && v.cpu >= 0, soc = air && v.temperature != 127;
     std::vector<Cell> cam = {
         {cpu ? std::to_string(v.cpu) : "--", "% CPU", cpu && v.cpu >= 95 ? 2 : cpu && v.cpu >= 85 ? 1 : 0},
