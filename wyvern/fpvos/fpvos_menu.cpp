@@ -1,5 +1,6 @@
 #include "wyvern/fpvos/fpvos_menu.hpp"
 #include "wyvern/fpvos/settings.hpp"
+#include "wyvern/fpvos/air_settings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -176,7 +177,14 @@ void controls(BackendState& b, const Host& host, const Options& o, bool air) {
 void adjust(const Model& m, int tab, std::vector<MenuRow>& rows, const craft_view& v, const Host& host, int64_t now) {
     const bool records = (host.can & kCanRecord) != 0;
     switch (tab) {
-    case 0:   // VIDEO: the camera's, then a keyframe asked for
+    case 0:   // VIDEO: the camera's, its detector, then a keyframe asked for
+        if (m.backend.controls.count(AirSettings::kAi)) {
+            const size_t after = find(rows, "Rotate");
+            rows.insert(rows.begin() + long(after == rows.size() ? after : after + 1),
+                m.control_row(AirSettings::kAi, "AI Detection",
+                    "The camera looks for objects and boxes them in the picture. OFF: less heat and work "
+                    "for the camera. Kept on the camera; the boxes come a few seconds after ON."));
+        }
         if (host.can & kCanKeyframe)
             rows.push_back(m.control_row(kKeyframe, "Request Keyframe",
                 "Asks the camera for a whole picture now, to clear a picture left broken by lost packets. The "

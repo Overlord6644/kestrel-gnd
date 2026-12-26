@@ -4,12 +4,17 @@
 // camera's telemetry.
 #include "ui/receiver_rows.hpp"
 #include "wyvern/fpvos/fpvos_menu.hpp"
+#include "wyvern/fpvos/air_settings.hpp"
+extern "C" {
+#include "wyvern/telemetry/messages.h"
+}
 #include "ui/controller.hpp"
 #include "ui/menu_rows.hpp"
 
 #include <cmath>
 #include <memory>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <unistd.h>
 
@@ -154,6 +159,52 @@ int main() {
         r.model.selected = index_of(video, "keyframe");
         r.controller.key(Key::Enter);
         CHECK(r.asked.size() == 2 && r.asked[1].first == "keyframe");
+    }
+
+    {   // VIDEO > AI Detection: from the camera's parameters, and back to it
+        Rig r;
+        AirSettings air;
+        std::vector<struct mav_frame> sent;
+        mav_in in{};
+        air.send = [&](const uint8_t* f, int n) {
+            mav_feed(&in, f, n, [](void* c, const struct mav_frame* m) { static_cast<std::vector<struct mav_frame>*>(c)->push_back(*m); }, &sent);
+        };
+        r.controller.apply_receiver = [&](const std::string& id, int value) -> std::string {
+            return air.knows(id) ? air.apply(id, value) : "";
+        };
+        auto show = [&](bool there) {
+            r.tab(1, 0, now, there);
+            air.update(r.model.backend, there, now);
+            return r.model.rows(now);
+        };
+        auto said = [&](float v) {
+            struct mav_frame f{};
+            f.checked = 1; f.id = MSG_PARAM_VALUE; f.comp = MAV_COMP_CAMERA_UNIT;
+            std::memcpy(f.pay, &v, 4);
+            std::memcpy(f.pay + 8, "AI_ON", 5);
+            air.frame(f);
+        };
+        auto video = show(false);
+        CHECK(row(video, "air_ai") && row(video, "air_ai")->disabled);
+        CHECK(row(show(true), "air_ai")->disabled);          // it has not said yet
+        said(1);
+        r.controller.tick(now);                              // before the menu opens: without a link it leaves VIDEO
+        video = show(true);
+        const MenuRow* ai = row(video, "air_ai");
+        CHECK(ai && !ai->disabled && ai->editable && !ai->live && ai->value == "ON" && ai->options.size() == 2);
+        CHECK(index_of(video, "air_ai") == index_of(video, "Rotate") + 1);
+        sent.clear();
+        r.model.menu_open = true;
+        r.model.stage = MenuStage::Browse;
+        r.model.selected = index_of(video, "air_ai");
+        r.controller.key(Key::Enter);
+        r.controller.key(Key::Down);
+        CHECK(sent.empty());                                 // OK first
+        r.controller.key(Key::Enter);
+        CHECK(sent.size() == 1 && sent[0].id == MSG_PARAM_SET && mav_f(sent[0].pay) == 0 &&
+              !std::memcmp(sent[0].pay + 6, "AI_ON", 6));
+        said(0);
+        CHECK(row(show(true), "air_ai")->value == "OFF");
     }
 
     {   // HUD > Map, stepped: applied at once, and kept

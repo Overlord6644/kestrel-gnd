@@ -73,6 +73,12 @@ void AirSettings::update(kestrel_ui::BackendState& b, bool present, uint64_t now
             r.reason = "This camera's picture is mirrored, which this row cannot show.";
         }
     }
+    const auto ai = have_.find("AI_ON");
+    ReceiverControl& a = row(kAi, ai != have_.end());
+    if (a.known) {
+        a.value = ai->second > 0.5f;
+        a.choices = {{0, "OFF"}, {1, "ON"}};
+    }
     for (const char* id : {"Video Mode", "EV", "White Balance", "Saturation", "Contrast", "Sharpness", "3D DNR", "Focus Mode"})
         row(id, false).reason = present ? "Not from this menu yet. On a PC, pcpilot's camera menu (key o) has it." : "Connect an air unit.";
     // aalink sets it all the time: a value from here would not last.
@@ -82,6 +88,8 @@ void AirSettings::update(kestrel_ui::BackendState& b, bool present, uint64_t now
 std::string AirSettings::apply(const std::string& id, int value) {
     if (id == "Max Exposure") {
         set("EXP_MAX", (float)value);
+    } else if (id == kAi) {
+        set("AI_ON", value ? 1.0f : 0.0f);
     } else {
         set("VID_MIRROR", (float)value);
         set("VID_FLIP", (float)value);

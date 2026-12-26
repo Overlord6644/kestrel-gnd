@@ -17,7 +17,8 @@ public:
     // Asks for what is missing and fills the rows. present: the camera's
     // backend is there.
     void update(kestrel_ui::BackendState& b, bool present, uint64_t now);
-    bool knows(const std::string& id) const { return id == "Max Exposure" || id == "Rotate"; }
+    bool knows(const std::string& id) const { return id == "Max Exposure" || id == "Rotate" || id == kAi; }
+    static constexpr const char* kAi = "air_ai";          // the row fpvos_menu adds
     std::string apply(const std::string& id, int value);
 
 private:

@@ -11,6 +11,7 @@
 //  - DVR > Recording and Record on Arm where the program records
 //    (FUI_CAN_RECORD), VIDEO > Request Keyframe where it can ask for one
 //    (FUI_CAN_KEYFRAME)
+//  - VIDEO > AI Detection: the camera's detector (air_settings.hpp)
 //  - HUD > Map, Map Range and Latency: fpvOS's own (fpvos::setting)
 //  - INFO: what the camera says of itself (wyvern-air's WYVERN_AIR), the
 //    flight controller's kind, and what the program knows (fui_info)
