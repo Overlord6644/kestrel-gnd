@@ -267,8 +267,14 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     canopy::Figure margin;
     margin.shown = true;
     margin.unit = "% LINK";
-    if (air && v.signal_ground != 255) {
-        const int m = std::clamp((v.signal_ground - kFloor) * 100 / (kTop - kFloor), 0, 100);
+    // mabur's camera does not send back what we receive (aalink does): the best
+    // of our own antennas then, the figure aalink's is made from
+    int heard = air ? v.signal_ground : 255;
+    if (heard == 255 && link)
+        for (int s : {v.signal_a, v.signal_b})
+            if (s >= 0 && s <= 100 && (heard == 255 || s > heard)) heard = s;
+    if (heard != 255) {
+        const int m = std::clamp((heard - kFloor) * 100 / (kTop - kFloor), 0, 100);
         margin.known = true;
         margin.value = std::to_string(m);
         margin.alert = m < 15 ? 2 : m < 35 ? 1 : 0;
@@ -295,11 +301,13 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
                             ant_alert(ant_b, v.signal_b));
     right.tracks[0].height = right.tracks[1].height = kAntenna;
     right.tracks[1].segments = right.tracks[0].segments;
-    right.rows[0] = row(canopy::RowIcon::Drone,
-                        {{air && v.mcs != 255 ? std::to_string(v.mcs) : "--", " MCS"},
-                         // its power in dBm, shown in mW as fpvOS shows its own ("25mW")
-                         {air && std::isfinite(v.power) ? std::to_string((int)std::lround(std::pow(10.0f, v.power / 10))) : "--", "mW"},
-                         {u.model.backend.link.video_mbps > 0.05f ? num("%.1f", u.model.backend.link.video_mbps) : "--", "Mbps"}});
+    std::vector<Cell> sent = {{air && v.mcs != 255 ? std::to_string(v.mcs) : "--", " MCS"}};
+    // its power in dBm, shown in mW as fpvOS shows its own ("25mW"). mabur leaves
+    // it to the chip and cannot say it: nothing rather than dashes for ever
+    if (!air || std::isfinite(v.power))
+        sent.push_back({air ? std::to_string((int)std::lround(std::pow(10.0f, v.power / 10))) : "--", "mW"});
+    sent.push_back({u.model.backend.link.video_mbps > 0.05f ? num("%.1f", u.model.backend.link.video_mbps) : "--", "Mbps"});
+    right.rows[0] = row(canopy::RowIcon::Drone, sent);
     const bool sized = pictures && video.height > 0;
     std::vector<Cell> seen = {{sized ? std::to_string(video.height) : "--", "p"}};
     if (sized && video.fps > 0) seen.push_back({std::to_string(video.fps), "fps"});
