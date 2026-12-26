@@ -303,8 +303,11 @@ void panel_rows(Ui& u, HudData& d, uint64_t now) {
     right.tracks[1].segments = right.tracks[0].segments;
     std::vector<Cell> sent = {{air && v.mcs != 255 ? std::to_string(v.mcs) : "--", " MCS"}};
     // its power in dBm, shown in mW as fpvOS shows its own ("25mW"). mabur leaves
-    // it to the chip and cannot say it: nothing rather than dashes for ever
-    if (!air || std::isfinite(v.power))
+    // it to the chip and cannot say it: the channel's width then, which it changes
+    // with the signal (20 MHz: far, 40: near)
+    if (air && !std::isfinite(v.power))
+        sent.push_back({v.width == 20 || v.width == 40 ? std::to_string(v.width) : "--", "MHz"});
+    else
         sent.push_back({air ? std::to_string((int)std::lround(std::pow(10.0f, v.power / 10))) : "--", "mW"});
     sent.push_back({u.model.backend.link.video_mbps > 0.05f ? num("%.1f", u.model.backend.link.video_mbps) : "--", "Mbps"});
     right.rows[0] = row(canopy::RowIcon::Drone, sent);
