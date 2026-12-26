@@ -207,6 +207,50 @@ int main() {
         CHECK(row(show(true), "air_ai")->value == "OFF");
     }
 
+    {   // RADIO > Channel: a choice only while the ground unit offers one
+        Rig r;
+        AirSettings air;
+        std::vector<struct mav_frame> sent;
+        mav_in in{};
+        air.send = [&](const uint8_t* f, int n) {
+            mav_feed(&in, f, n, [](void* c, const struct mav_frame* m) { static_cast<std::vector<struct mav_frame>*>(c)->push_back(*m); }, &sent);
+        };
+        r.controller.apply_receiver = [&](const std::string& id, int value) -> std::string {
+            return air.knows(id) ? air.apply(id, value) : "";
+        };
+        auto show = [&](bool there, uint64_t at) {
+            r.tab(1, 1, now, there);
+            air.update(r.model.backend, there, at);
+            return r.model.rows(now);
+        };
+        auto said = [&](const char* name, float v) {
+            struct mav_frame f{};
+            f.checked = 1; f.id = MSG_PARAM_VALUE; f.comp = MAV_COMP_VRX;
+            std::memcpy(f.pay, &v, 4);
+            std::memcpy(f.pay + 8, name, std::strlen(name));
+            air.frame(f);
+        };
+        CHECK(row(show(true, now), "link_channel") && !row(show(true, now), "link_choice"));
+        said("LNK_CHAN", 112); said("LNK_CH1", 144); said("LNK_CH2", 136); said("LNK_CH3", 112);
+        r.controller.tick(now);
+        CHECK(row(show(false, now), "link_choice")->disabled);
+        auto radio = show(true, now);
+        const MenuRow* ch = row(radio, "link_choice");
+        CHECK(ch && !ch->disabled && ch->editable && !ch->live && ch->value == "112" && ch->options.size() == 3);
+        CHECK(!row(radio, "link_channel") && row(radio, "link_mcs"));
+        sent.clear();
+        r.model.menu_open = true;
+        r.model.stage = MenuStage::Browse;
+        r.model.selected = index_of(radio, "link_choice");
+        r.controller.key(Key::Enter);
+        r.controller.key(Key::Up);
+        CHECK(sent.empty());                                 // OK first
+        r.controller.key(Key::Enter);
+        CHECK(sent.size() == 1 && sent[0].id == MSG_PARAM_SET && sent[0].pay[5] == MAV_COMP_VRX &&
+              mav_f(sent[0].pay) != 112 && !std::memcmp(sent[0].pay + 6, "LNK_CHAN", 9));
+        CHECK(!row(show(true, now + 7000000), "link_choice"));   // the ground unit no longer says it
+    }
+
     {   // HUD > Map, stepped: applied at once, and kept
         Rig r;
         auto hud = r.tab(0, 2, now, false);

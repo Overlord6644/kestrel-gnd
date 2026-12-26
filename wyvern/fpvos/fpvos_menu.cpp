@@ -100,7 +100,7 @@ void info_tab(const Model& m, std::vector<MenuRow>& rows, const craft_view& v, c
     // wyvern-air does not say its own version over the link yet: no row for it.
 }
 
-void radio_tab(std::vector<MenuRow>& rows, const craft_view& v, int64_t now) {
+void radio_tab(const Model& m, std::vector<MenuRow>& rows, const craft_view& v, int64_t now) {
     const Air air{view_fresh(v.air_at, now) != 0, v};
     // The AR8030's rows: Bind, its firmware, its standby. None is this link's.
     rows.clear();
@@ -111,6 +111,10 @@ void radio_tab(std::vector<MenuRow>& rows, const craft_view& v, int64_t now) {
     rows[0].help = std::string("The WiFi channel the video link is on.") + here;
     rows[1].help = std::string("The video link's modulation and coding now, set by the camera's link.") + here;
     rows[2].help = std::string("The camera's radio output now.") + here;
+    if (m.backend.controls.count(AirSettings::kChannel))
+        rows[0] = m.control_row(AirSettings::kChannel, "Channel",
+            "The WiFi channel the video link is on. OK moves the camera and the receiver together: the picture "
+            "stops for about half a second. If the camera does not follow, both go back.");
 }
 
 }  // namespace
@@ -191,7 +195,7 @@ void adjust(const Model& m, int tab, std::vector<MenuRow>& rows, const craft_vie
                 "camera sends one by itself when the link asks; this is for when it did not."));
         break;
     case 1:
-        radio_tab(rows, v, now);
+        radio_tab(m, rows, v, now);
         break;
     case 2: {   // HUD
         // No Betaflight OSD grid in these screens (the camera draws its own

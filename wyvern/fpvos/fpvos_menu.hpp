@@ -15,8 +15,9 @@
 //  - HUD > Map, Map Range and Latency: fpvOS's own (fpvos::setting)
 //  - INFO: what the camera says of itself (wyvern-air's WYVERN_AIR), the
 //    flight controller's kind, and what the program knows (fui_info)
-//  - RADIO: the link's readings, read only (changing it is not here yet)
-// Nothing here changes the link, the camera's mode, its UART or the flight
+//  - RADIO: the link's readings; the channel can be chosen where the ground
+//    unit offers it (mabur: air_settings.hpp), the rest is read only
+// Nothing else here changes the link, the camera's mode, its UART or the flight
 // controller.
 #include "base/settings.hpp"
 #include "ui/model.hpp"
